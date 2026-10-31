@@ -26,6 +26,7 @@ config = { version = "0.15.23", features = ["toml"] }
 crossterm = "0.29.0"
 dotenvy = "0.15.7"
 env_logger = "0.11.10"
+eventsource-stream = "0.2.3"
 futures-util = "0.3.32"
 indoc = "2.0.7"
 inquire = "0.9.4"

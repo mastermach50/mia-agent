@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use struct_iterable::Iterable;
 use toml_edit::DocumentMut;
 
-use crate::setup::Providers;
+use crate::providers::ProviderRegistry;
 
 static APP_CONFIG_CACHE: LazyLock<RwLock<AppConfig>> = LazyLock::new(|| {
     let config = AppConfig::load().unwrap();
@@ -26,7 +26,6 @@ pub struct AppConfig {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ModelConfig {
     pub provider: String,
-    pub base_url: String,
     pub name: String,
     pub reasoning: String,
 }
@@ -35,7 +34,6 @@ impl Default for ModelConfig {
     fn default() -> Self {
         Self {
             provider: "openrouter".to_string(),
-            base_url: "https://openrouter.ai/api/v1".to_string(),
             name: "nvidia/nemotron-3.5-super-vl:free".to_string(),
             reasoning: "medium".to_string(),
         }
@@ -93,10 +91,6 @@ pub struct ConfigTree {
     pub user_memory_file: PathBuf,
     pub system_memory_file: PathBuf,
     pub tui_history_file: PathBuf,
-}
-
-pub struct AppData {
-    pub provider: Providers,
 }
 
 impl AppConfig {
@@ -179,30 +173,11 @@ impl AppConfig {
         APP_CONFIG_CACHE.read().unwrap().clone()
     }
 
-    /// Get data associated with the config
-    pub fn data() -> AppData {
-        let provider_name = Self::config().model.provider;
-        let provider =
-            Providers::from_name(&provider_name).expect("Invalid provider specified in config");
-
-        AppData { provider }
-    }
-
     /// Validate the app config
     fn validate_config(config: AppConfig) -> Result<()> {
         // Validate provider and check if api key is present
-        let provider_name = config.model.provider.clone();
-        let provider = Providers::from_name(&provider_name);
-        if let Some(provider) = provider {
-            if provider != Providers::Local {
-                let api_key_name = provider.api_key_name().unwrap();
-                if env::var(api_key_name).is_err() {
-                    warn!("{api_key_name} not set in .env");
-                }
-            }
-        } else {
-            anyhow::bail!("Unknown provider: {}", provider_name);
-        }
+        let provider_id = config.model.provider.clone();
+        ProviderRegistry::validate(provider_id).unwrap();
 
         // Check for Tavily API key (warning only, tools will just be unavailable)
         if env::var("TAVILY_API_KEY").is_err() {

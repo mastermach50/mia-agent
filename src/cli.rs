@@ -39,9 +39,6 @@ pub enum SubCommands {
         #[arg(short, long)]
         new: bool,
     },
-
-    /// Start a minimal chat session for debugging
-    DebugChat,
 }
 
 #[derive(Subcommand)]

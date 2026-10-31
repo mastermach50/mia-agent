@@ -8,7 +8,7 @@ use tokio::time::{interval, sleep};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_tools::{ToolContext, ToolRegistry, ToolStatus};
-use crate::api::{Completion, History, Message, PartialMessage, completion};
+use crate::providers::{Completion, History, Message, PartialMessage, ProviderRegistry};
 use crate::config::AppConfig;
 
 /// A handle to the agent's thread.
@@ -195,13 +195,13 @@ pub async fn run_agent(
         let mut assistant_msg_mut: Option<Message> = None;
         'retry_loop: for tries in 1..=10 {
             handle.assistant_status_update("Waiting");
-            match completion(
+            match ProviderRegistry::current().completion(
                 &history,
                 session_id,
                 stream,
                 &handle.cancel,
-                |kind: &str| handle.assistant_status_update(kind),
-                |msg: &PartialMessage| handle.partial_assistant_msg(msg),
+                &|kind: &str| handle.assistant_status_update(kind),
+                &|msg: &PartialMessage| handle.partial_assistant_msg(msg),
             )
             .await
             {
@@ -271,7 +271,7 @@ pub async fn run_agent(
                     _ = handle.cancel.cancelled() => {
                         // Even if the tool call is cancelled generate a tool response message so that
                         // every tool call has a corresponding tool response message
-                        let tool_call_cancelled_message = Message::new_tool_call_response(
+                        let tool_call_cancelled_message = Message::new_tool_call_response_message(
                             tool_call.id.clone(),
                             "Assistant turn cancelled during tool call.".to_string(),
                         );
@@ -291,7 +291,7 @@ pub async fn run_agent(
                     ToolStatus::Denied => warn!("Tool {tool_name} denied by user"),
                 }
                 let tc_response =
-                    Message::new_tool_call_response(tool_call.id.clone(), payload.to_string());
+                    Message::new_tool_call_response_message(tool_call.id.clone(), payload.to_string());
                 handle.tool_response_msg(&tc_response);
                 history.add_message(tc_response);
             }

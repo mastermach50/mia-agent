@@ -7,7 +7,7 @@ use std::io::BufReader;
 use tabled::Tabled;
 use uuid::Uuid;
 
-use crate::api::History;
+use crate::providers::History;
 use crate::config::AppConfig;
 
 const SESSION_VERSION: &str = "2";

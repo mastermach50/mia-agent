@@ -4,21 +4,16 @@
 use anyhow::{Context, Ok, Result};
 use clap::Parser;
 use env_logger::Env;
-use rust_decimal::{Decimal, prelude::FromPrimitive};
-use tabled::{Table, builder::Builder, settings::Style};
+use tabled::{Table, settings::Style};
 use termimad::crossterm::style::Stylize;
 
 mod agent_loop;
 mod agent_tools;
-mod api;
 mod cli;
 mod config;
-mod debugchat;
+mod providers;
 mod sessions;
-mod setup;
 mod system_prompt;
-mod utils;
-
 mod tui;
 
 use agent_tools::ToolRegistry;
@@ -27,8 +22,7 @@ use config::AppConfig;
 use log::info;
 
 use crate::{
-    sessions::list_sessions,
-    utils::{format_number, parse_human_number},
+    providers::ProviderRegistry, sessions::list_sessions
 };
 
 #[tokio::main]
@@ -40,18 +34,20 @@ async fn main() -> Result<()> {
     // Parse CLI args
     let cli = Cli::parse();
 
+    // Load providers
+    ProviderRegistry::init();
+    
     // Load agent tools
     ToolRegistry::init();
 
     match cli.sub_command {
         Some(cli::SubCommands::Model { sub_command }) => match sub_command {
-            Some(cli::ModelSubCommands::List(args)) => {
-                list_models(args).await?;
+            Some(cli::ModelSubCommands::List(_args)) => {
+                todo!()
             }
             Some(cli::ModelSubCommands::Show) => {
                 println!("Model     : {}", AppConfig::config().model.name);
                 println!("Reasoning : {}", AppConfig::config().model.reasoning);
-                println!("Base URL  : {}", AppConfig::config().model.base_url);
             }
             None => {
                 println!("No subcommand provided. Use --help for usage.");
@@ -86,9 +82,8 @@ async fn main() -> Result<()> {
                 println!("No subcommand provided. Use --help for usage.");
             }
         },
-        Some(cli::SubCommands::Setup(args)) => {
-            info!("Starting agent setup...");
-            setup::setup(args).await?;
+        Some(cli::SubCommands::Setup(_args)) => {
+            todo!()
         }
         Some(cli::SubCommands::Tools) => {
             println!("Available Tools:");
@@ -110,98 +105,10 @@ async fn main() -> Result<()> {
             info!("Starting TUI...");
             tui::run(new).await?;
         }
-        Some(cli::SubCommands::DebugChat) => {
-            info!("Starting debug chat...");
-            debugchat::run().await?;
-        }
         None => {
             println!("No command provided. Use --help for usage.");
         }
     }
-
-    Ok(())
-}
-
-async fn list_models(args: cli::ModelListArgs) -> Result<()> {
-    let base_url = AppConfig::config().model.base_url.clone();
-    let provider = AppConfig::data().provider;
-
-    let models = api::models(&base_url, provider.api_key_name()).await?;
-
-    if models.is_empty() {
-        println!("No models available.");
-        return Ok(());
-    }
-
-    let has_context = models.iter().any(|m| m.context_length.is_some());
-    let has_pricing = models.iter().any(|m| m.pricing.is_some());
-
-    let mut table = Builder::new();
-
-    let mut headers = vec!["ID".to_string()];
-    if has_context {
-        headers.push("Context Length".to_string());
-    }
-    if has_pricing {
-        headers.push("Price/M out".to_string());
-    }
-    table.push_record(headers);
-
-    for model in models {
-        let mut record = vec![model.id];
-
-        if has_context {
-            // Skip items that have low context length
-            if let Some(min_context) = &args.min_context // Min ctxt arg is given
-            && let Some(context_length) = model.context_length // Model has ctxt len info
-            && context_length < parse_human_number(min_context)?
-            {
-                continue;
-            }
-
-            record.push(match model.context_length {
-                Some(n) => format_number(n),
-                None => "".to_string(),
-            });
-        }
-
-        if has_pricing {
-            // Skip items that have price greater than max_price
-            let max_price = args
-                .max_price
-                .unwrap_or(if args.free { 0.0 } else { 9999999.99 });
-            if let Some(pricing) = &model.pricing // Model has pricing info
-            && let Some(completion_price) = &pricing.completion
-            && let Some(completion_price) = completion_price.parse::<Decimal>().ok()
-            {
-                // The price can be parsed properly
-                let completion_price_per_mil = completion_price * Decimal::from(1_000_000);
-                let max_price_per_mil =
-                    Decimal::from_f64(max_price).expect("Failed to convert max price to decimal");
-                if completion_price_per_mil > max_price_per_mil {
-                    continue;
-                }
-            }
-
-            record.push(
-                model
-                    .pricing
-                    .and_then(|p| p.completion.unwrap_or_default().parse::<Decimal>().ok())
-                    .map(|p| {
-                        if p == Decimal::from(-1) {
-                            "".to_string()
-                        } else {
-                            format!("${}", (p * Decimal::from(1_000_000)).normalize())
-                        }
-                    })
-                    .unwrap_or_default(),
-            );
-        }
-
-        table.push_record(record);
-    }
-
-    println!("{}", table.build().with(Style::rounded()));
 
     Ok(())
 }
