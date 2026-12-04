@@ -39,6 +39,9 @@ pub enum SubCommands {
         #[arg(short, long)]
         new: bool,
     },
+
+    /// Run the gpui based GUI
+    Gui,
 }
 
 #[derive(Subcommand)]

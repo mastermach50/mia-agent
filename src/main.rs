@@ -1,4 +1,3 @@
-#![feature(pathbuf_into_string)]
 #![feature(file_buffered)]
 
 use anyhow::{Context, Ok, Result};
@@ -15,6 +14,7 @@ mod providers;
 mod sessions;
 mod system_prompt;
 mod tui;
+mod gui;
 
 use agent_tools::ToolRegistry;
 use cli::Cli;
@@ -104,6 +104,10 @@ async fn main() -> Result<()> {
         Some(cli::SubCommands::Tui { new }) => {
             info!("Starting TUI...");
             tui::run(new).await?;
+        }
+        Some(cli::SubCommands::Gui) => {
+            info!("Starting GUI...");
+            gui::run().await?;
         }
         None => {
             println!("No command provided. Use --help for usage.");
