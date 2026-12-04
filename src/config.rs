@@ -177,7 +177,7 @@ impl AppConfig {
     fn validate_config(config: AppConfig) -> Result<()> {
         // Validate provider and check if api key is present
         let provider_id = config.model.provider.clone();
-        ProviderRegistry::validate(provider_id).unwrap();
+        ProviderRegistry::validate(&provider_id).unwrap(); // TODO Maybe properly print errors
 
         // Check for Tavily API key (warning only, tools will just be unavailable)
         if env::var("TAVILY_API_KEY").is_err() {

@@ -7,8 +7,8 @@ use std::io::BufReader;
 use tabled::Tabled;
 use uuid::Uuid;
 
-use crate::providers::History;
 use crate::config::AppConfig;
+use crate::providers::History;
 
 const SESSION_VERSION: &str = "2";
 
@@ -85,9 +85,7 @@ impl Session {
     }
 
     pub fn load(id: &str) -> Result<Self> {
-        let session_file = AppConfig::tree()
-            .sessions_dir
-            .join(id.to_owned() + ".json");
+        let session_file = AppConfig::tree().sessions_dir.join(id.to_owned() + ".json");
         let session: Session = serde_json::from_str(
             &fs::read_to_string(&session_file).context("Failed to read session file")?,
         )

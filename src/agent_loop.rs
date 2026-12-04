@@ -1,3 +1,7 @@
+// TODO
+// Harness messages need to be appended to the history, but only certain ones
+// No retry messages
+
 use std::time::Duration;
 
 use anyhow::Result;
@@ -8,7 +12,7 @@ use tokio::time::{interval, sleep};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_tools::{ToolContext, ToolRegistry, ToolStatus};
-use crate::providers::{Completion, History, Message, PartialMessage, ProviderRegistry};
+use crate::providers::{Completion, History, Message, PartialMessage, ProviderRegistry, Status};
 use crate::config::AppConfig;
 
 /// A handle to the agent's thread.
@@ -30,7 +34,7 @@ pub struct PermissionRequest {
 pub enum AgentEvent {
     AssistantMessage(Message),
     PartialAssistantMessage(PartialMessage),
-    AssistantStatusUpdate(String),
+    AssistantStatusUpdate(Status),
     ToolResponseMessage(Message),
     HarnessMessage(String),
     HistoryUpdate(History),
@@ -73,20 +77,20 @@ impl AgentHandle {
         trace!("Assistant message sent");
     }
 
-    fn partial_assistant_msg(&self, msg: &PartialMessage) {
+    fn partial_assistant_msg(&self, msg: PartialMessage) {
         self.tx
-            .send(AgentEvent::PartialAssistantMessage(msg.clone()))
+            .send(AgentEvent::PartialAssistantMessage(msg))
             .unwrap();
 
         // trace!("Partial assistant message sent")
     }
 
-    fn assistant_status_update(&self, msg: impl ToString) {
+    fn assistant_status_update(&self, status: Status) {
         self.tx
-            .send(AgentEvent::AssistantStatusUpdate(msg.to_string()))
+            .send(AgentEvent::AssistantStatusUpdate(status))
             .unwrap();
 
-        trace!("Assistant status update sent ({})", msg.to_string());
+        trace!("Assistant status update sent ({})", status);
     }
 
     fn tool_response_msg(&self, msg: &Message) {
@@ -152,6 +156,8 @@ impl AgentHandle {
     }
 }
 
+const MAX_TRIES: u32 = 10;
+
 /// Takes in a message history that includes the next prompt from the user and returns
 /// a new history that includes the assistant's response and any tools calls processed
 pub async fn run_agent(
@@ -177,7 +183,7 @@ pub async fn run_agent(
         interval.tick().await;
 
         // Initially mark the assistant as waiting
-        handle.assistant_status_update("Waiting");
+        handle.assistant_status_update(Status::Waiting);
 
         // Send a message if the agent does a lot of iterations
         if iterations >= 3
@@ -193,15 +199,15 @@ pub async fn run_agent(
         }
 
         let mut assistant_msg_mut: Option<Message> = None;
-        'retry_loop: for tries in 1..=10 {
-            handle.assistant_status_update("Waiting");
+        'retry_loop: for tries in 1..=MAX_TRIES {
+            handle.assistant_status_update(Status::Waiting);
             match ProviderRegistry::current().completion(
                 &history,
                 session_id,
                 stream,
                 &handle.cancel,
-                &|kind: &str| handle.assistant_status_update(kind),
-                &|msg: &PartialMessage| handle.partial_assistant_msg(msg),
+                &|kind: Status| handle.assistant_status_update(kind),
+                &|msg: PartialMessage| handle.partial_assistant_msg(msg),
             )
             .await
             {
@@ -212,7 +218,7 @@ pub async fn run_agent(
                     }
                     Completion::Cancelled => {
                         handle.harness_msg("Assistant turn cancelled.");
-                        handle.assistant_status_update("");
+                        handle.assistant_status_update(Status::Empty);
                         break 'agent_iteration;
                     }
                     Completion::RateLimited => {
@@ -223,7 +229,7 @@ pub async fn run_agent(
                             "Rate limited, retrying in {wait_time}s ({tries}/10)"
                         ));
                         for to_wait in (1..=wait_time).rev() {
-                            handle.assistant_status_update(format!("Waiting out Rate Limit ({to_wait}s {tries}/10)"));
+                            handle.assistant_status_update(Status::WaitingOutRateLimit(to_wait, tries, MAX_TRIES));
                             sleep(Duration::from_secs(1)).await;
                         }
                         continue 'retry_loop;
@@ -231,7 +237,7 @@ pub async fn run_agent(
                 },
                 Err(err) => {
                     handle.harness_msg(format!("Assistant returned error:\n\t{err}"));
-                    handle.assistant_status_update("");
+                    handle.assistant_status_update(Status::Empty);
                     break 'agent_iteration;
                 }
             };
@@ -239,7 +245,7 @@ pub async fn run_agent(
 
         let Some(assistant_msg) = assistant_msg_mut else {
             handle.harness_msg("Exhausted all retries due to rate limits.");
-            handle.assistant_status_update("");
+            handle.assistant_status_update(Status::Empty);
             break 'agent_iteration;
         };
 
@@ -252,7 +258,7 @@ pub async fn run_agent(
         // If the assistant requested tool calls then do the tool calls
         // Append the result of the tool calls to the history and continue the loop
         if let Some(tool_calls) = assistant_msg.tool_calls {
-            handle.assistant_status_update("Calling Tools");
+            handle.assistant_status_update(Status::CallingTools);
             for tool_call in tool_calls {
                 let tool_name = tool_call.function.name.clone();
                 let tool_args = tool_call.function.arguments.clone();
@@ -279,7 +285,7 @@ pub async fn run_agent(
                         history.add_message(tool_call_cancelled_message);
 
                         handle.harness_msg("Assistant turn cancelled during tool call.");
-                        handle.assistant_status_update("");
+                        handle.assistant_status_update(Status::Empty);
                         break 'agent_iteration;
                     }
                 };
@@ -304,7 +310,7 @@ pub async fn run_agent(
 
     // Return the updated history
     handle.update_history(history);
-    handle.assistant_status_update("");
+    handle.assistant_status_update(Status::Empty);
 
     Ok(())
 }

@@ -9,14 +9,28 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::AppConfig;
 
-mod ollama;
 mod openai_compat;
 mod openrouter;
 
-/// The model returned by /models
+/// Information about a single model
+/// used internally to store data obtained from /models and /model/{id}
+#[derive(Debug, Clone)]
 pub struct Model {
     pub id: String,
     pub name: String,
+    pub context: u64,
+    pub max_output_tokens: u64,
+    pub vision_capable: bool,
+    pub pricing: Option<ModelPricing>,
+}
+
+/// The pricing of a model in micro cents per million tokens
+#[derive(Debug, Clone)]
+pub struct ModelPricing {
+    pub input_mcents: u64,
+    pub output_mcents: u64,
+    pub cache_input_mcents: u64,
+    pub cache_write_mcents: u64,
 }
 
 /// The role that a message can have.
@@ -54,6 +68,7 @@ pub struct TokenUsage {
     pub total_tokens: u64,
 }
 
+/// A message that can appear in history
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Message {
     /// Who this message is from.
@@ -168,19 +183,16 @@ impl History {
         self.messages.push(message);
     }
 
-    /// Get a copy of the history with harness-only messages removed.
-    /// Providers send this, never the raw history.
+    /// Get a clean messages vec from the history, will stuff like harness messages removed.
+    /// Providers send this, never the raw messages vec from history.
     ///
     /// TODO: Should more stuff be cleaned from the messages?
-    pub fn clean_messages(&self) -> Self {
-        Self {
-            messages: self
-                .messages
-                .iter()
-                .filter(|m| m.role != Role::Harness)
-                .cloned()
-                .collect(),
-        }
+    pub fn clean_messages(&self) -> Vec<Message> {
+        self.messages
+            .iter()
+            .filter(|m| m.role != Role::Harness)
+            .cloned()
+            .collect()
     }
 }
 
@@ -201,6 +213,26 @@ pub enum Completion {
     RateLimited,
 }
 
+#[derive(Debug, Clone, Copy, strum::Display)]
+#[strum(serialize_all = "title_case")]
+pub enum Status {
+    #[strum(to_string = "")]
+    Empty,
+    Waiting,
+    #[strum(to_string = "Waiting out Rate Limit ({0}s {1}/{2})")]
+    WaitingOutRateLimit(u64, u32, u32), // (time_to_wait_secs, no_of_tries, max_tries)
+    Thinking,
+    Typing,
+    GeneratingToolCalls,
+    CallingTools,
+}
+
+pub trait StatusCallback: Fn(Status) + Send + Sync {}
+impl<T: Fn(Status) + Send + Sync> StatusCallback for T {}
+
+pub trait PartialMessageCallback: Fn(PartialMessage) + Send + Sync {}
+impl<T: Fn(PartialMessage) + Send + Sync> PartialMessageCallback for T {}
+
 #[async_trait::async_trait]
 pub trait Provider: Send + Sync + std::fmt::Debug {
     /// The snake_case id of the provider. For use in configs.
@@ -216,6 +248,8 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     fn is_available(&self) -> Result<(), String>;
     /// Get all available models.
     async fn models(&self) -> Result<Vec<Model>>;
+    /// Get the details of a single model
+    async fn model(&self, id: &'static str) -> Result<Option<Model>>;
     /// Get the chat completion.
     async fn completion(
         &self,
@@ -223,8 +257,8 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
         session_id: &str,
         stream: bool,
         cancel: &CancellationToken,
-        on_status_update: &(dyn Fn(&str) + Send + Sync),
-        on_partial_message: &(dyn Fn(&PartialMessage) + Send + Sync),
+        on_status_update: &dyn StatusCallback,
+        on_partial_message: &dyn PartialMessageCallback,
     ) -> Result<Completion>;
 }
 
@@ -237,7 +271,6 @@ impl ProviderRegistry {
     pub fn init() {
         let mut registry = HashMap::new();
 
-        Self::register(&mut registry, ollama::Ollama);
         Self::register(&mut registry, openrouter::OpenRouter);
 
         assert!(
@@ -257,14 +290,14 @@ impl ProviderRegistry {
     }
 
     /// Checks if a given provider id is valid or not
-    pub fn validate(id: String) -> Result<(), String> {
-        match Self::global().get(&id) {
+    pub fn validate(id: &str) -> Result<(), String> {
+        match Self::global().get(id) {
             None => Err("Invalid provider id in config".to_string()),
             Some(provider) => provider.is_available(),
         }
     }
 
-    /// Get the current provider
+    /// Get the current provider as specified by the config
     pub fn current() -> &'static Arc<dyn Provider> {
         Self::global()
             .get(&AppConfig::config().model.provider)
