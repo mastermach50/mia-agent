@@ -130,23 +130,29 @@ impl Provider for OpenRouter {
     }
     async fn completion(
         &self,
+        model: &str,
+        reasoning: &str,
         history: &History,
         session_id: &str,
         stream: bool,
+        tools: bool,
         cancel: &CancellationToken,
         on_status_update: &dyn StatusCallback,
         on_partial_message: &dyn PartialMessageCallback,
     ) -> Result<Completion> {
         let client = self.get_client();
 
-        let payload = json!({
+        let mut payload = json!({
             "messages": history.clean_messages(),
-            "model": AppConfig::config().model.name,
-            "reasoning_effort": AppConfig::config().model.reasoning,
-            "tools": ToolRegistry::schema(),
+            "model": model,
+            "reasoning_effort": reasoning,
             "stream": stream,
             "session_id": session_id
         });
+
+        if tools {
+            payload["tools"] = ToolRegistry::schema();
+        }
 
         let request_url = self.base_url().to_owned() + "/chat/completions";
 
@@ -226,16 +232,19 @@ mod tests {
     #[tokio::test]
     async fn test_chat_completion() {
         let mut history = History::new();
-        history.set_system_prompt("From where did you know that you are mia".to_string());
+        history.set_system_prompt("Simply respond with your name".to_string());
         ProviderRegistry::init();
         ToolRegistry::init();
         AppConfig::config();
         let openrouter = ProviderRegistry::current();
         let _completion = openrouter
             .completion(
+                "qwen/qwen4-35b-a3b",
+                "none",
                 &history,
                 "test_session",
                 true,
+                false,
                 &CancellationToken::new(),
                 &|kind: Status| println!("{}", kind),
                 &|partial: PartialMessage| {

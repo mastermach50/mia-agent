@@ -202,9 +202,12 @@ pub async fn run_agent(
         'retry_loop: for tries in 1..=MAX_TRIES {
             handle.assistant_status_update(Status::Waiting);
             match ProviderRegistry::current().completion(
+                &AppConfig::config().model.name,
+                &AppConfig::config().model.reasoning,
                 &history,
                 session_id,
                 stream,
+                true,
                 &handle.cancel,
                 &|kind: Status| handle.assistant_status_update(kind),
                 &|msg: PartialMessage| handle.partial_assistant_msg(msg),

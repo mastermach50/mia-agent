@@ -155,6 +155,7 @@ impl Message {
     }
 }
 
+/// History is just a vec of Messages
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct History {
     pub messages: Vec<Message>,
@@ -187,6 +188,7 @@ impl History {
     /// Providers send this, never the raw messages vec from history.
     ///
     /// TODO: Should more stuff be cleaned from the messages?
+    /// TODO: Is this the right approach when the messages are very big
     pub fn clean_messages(&self) -> Vec<Message> {
         self.messages
             .iter()
@@ -253,9 +255,12 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     /// Get the chat completion.
     async fn completion(
         &self,
+        model: &str,
+        reasoning: &str,
         history: &History,
         session_id: &str,
         stream: bool,
+        tools: bool,
         cancel: &CancellationToken,
         on_status_update: &dyn StatusCallback,
         on_partial_message: &dyn PartialMessageCallback,
