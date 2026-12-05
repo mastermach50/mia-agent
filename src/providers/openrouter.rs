@@ -246,7 +246,7 @@ mod tests {
                 true,
                 false,
                 &CancellationToken::new(),
-                &|kind: Status| println!("{}", kind),
+                &|status: Status| println!("{}", status),
                 &|partial: PartialMessage| {
                     if let Some(reasoning) = partial.reasoning {
                         print!("{}", reasoning.gray().italic());

@@ -169,7 +169,7 @@ pub async fn run_agent(
     // Make history mutable
     let mut history = history;
 
-    // Do i need this?
+    // TODO: Do i need this?
     let mut interval = interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -191,11 +191,13 @@ pub async fn run_agent(
                 || iterations == 3
                 || iterations == AppConfig::config().agent.max_iterations)
         {
-            handle.harness_msg(format!(
+            let hmsg = format!(
                 "🔁 Iteration {}/{}",
                 iterations,
                 AppConfig::config().agent.max_iterations
-            ));
+            );
+            handle.harness_msg(&hmsg);
+            history.add_message(Message::new_harness_message(hmsg));
         }
 
         let mut assistant_msg_mut: Option<Message> = None;
@@ -209,7 +211,7 @@ pub async fn run_agent(
                 stream,
                 true,
                 &handle.cancel,
-                &|kind: Status| handle.assistant_status_update(kind),
+                &|status: Status| handle.assistant_status_update(status),
                 &|msg: PartialMessage| handle.partial_assistant_msg(msg),
             )
             .await
@@ -221,6 +223,7 @@ pub async fn run_agent(
                     }
                     Completion::Cancelled => {
                         handle.harness_msg("Assistant turn cancelled.");
+                        history.add_message(Message::new_harness_message("Assistant turn cancelled."));
                         handle.assistant_status_update(Status::Empty);
                         break 'agent_iteration;
                     }
@@ -228,9 +231,11 @@ pub async fn run_agent(
                         let exp_delay = 5 * 2_u64.saturating_pow(tries);
                         let capped_delay = exp_delay.min(60);
                         let wait_time = rand::random_range(1..=capped_delay);
-                        handle.harness_msg(format!(
+                        let hmsg = format!(
                             "Rate limited, retrying in {wait_time}s ({tries}/10)"
-                        ));
+                        );
+                        handle.harness_msg(&hmsg);
+                        history.add_message(Message::new_harness_message(hmsg));
                         for to_wait in (1..=wait_time).rev() {
                             handle.assistant_status_update(Status::WaitingOutRateLimit(to_wait, tries, MAX_TRIES));
                             sleep(Duration::from_secs(1)).await;
@@ -239,7 +244,9 @@ pub async fn run_agent(
                     }
                 },
                 Err(err) => {
-                    handle.harness_msg(format!("Assistant returned error:\n\t{err}"));
+                    let hmsg = format!("Assistant returned error:\n\t{err}");
+                    handle.harness_msg(&hmsg);
+                    history.add_message(Message::new_harness_message(hmsg));
                     handle.assistant_status_update(Status::Empty);
                     break 'agent_iteration;
                 }
@@ -248,14 +255,13 @@ pub async fn run_agent(
 
         let Some(assistant_msg) = assistant_msg_mut else {
             handle.harness_msg("Exhausted all retries due to rate limits.");
+            history.add_message(Message::new_harness_message("Exhausted all retries due to rate limits."));
             handle.assistant_status_update(Status::Empty);
             break 'agent_iteration;
         };
 
-        // Forward the assistant's message
+        // Forward the assistant's message and also append it to history
         handle.assistant_msg(&assistant_msg);
-
-        // Append the assistant's message to the history
         history.add_message(assistant_msg.clone());
 
         // If the assistant requested tool calls then do the tool calls
@@ -288,6 +294,7 @@ pub async fn run_agent(
                         history.add_message(tool_call_cancelled_message);
 
                         handle.harness_msg("Assistant turn cancelled during tool call.");
+                        history.add_message(Message::new_harness_message("Assistant turn cancelled during tool call."));
                         handle.assistant_status_update(Status::Empty);
                         break 'agent_iteration;
                     }

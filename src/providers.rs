@@ -215,7 +215,7 @@ pub enum Completion {
     RateLimited,
 }
 
-#[derive(Debug, Clone, Copy, strum::Display)]
+#[derive(Debug, Clone, Copy, strum::Display, PartialEq)]
 #[strum(serialize_all = "title_case")]
 pub enum Status {
     #[strum(to_string = "")]
@@ -227,6 +227,8 @@ pub enum Status {
     Typing,
     GeneratingToolCalls,
     CallingTools,
+    PermissionDenied,
+    PermissionRequired,
 }
 
 pub trait StatusCallback: Fn(Status) + Send + Sync {}
