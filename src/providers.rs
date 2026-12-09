@@ -230,6 +230,14 @@ pub enum Status {
     PermissionDenied,
     PermissionRequired,
 }
+impl Status {
+    pub fn is_empty(self) -> bool {
+        self == Status::Empty 
+    }
+    pub fn clear(&mut self) {
+        *self = Status::Empty;
+    }
+}
 
 pub trait StatusCallback: Fn(Status) + Send + Sync {}
 impl<T: Fn(Status) + Send + Sync> StatusCallback for T {}

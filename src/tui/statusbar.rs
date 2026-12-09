@@ -1,0 +1,57 @@
+use ratatui::{
+    style::Stylize,
+    text::Line,
+    widgets::{Block, BorderType, Borders},
+};
+
+use crate::{config::AppConfig, tui::AppState};
+
+pub const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+pub fn create_statusbar(state: &AppState) -> Block<'static> {
+    let border_type = if state.auto_scroll {
+        BorderType::Plain
+    } else {
+        BorderType::LightDoubleDashed
+    };
+
+    let mut statusbar = Block::new().border_type(border_type).borders(Borders::TOP);
+
+    if !state.status.is_empty() {
+        if state.permission_request.is_none() {
+            statusbar = statusbar
+                .title(Line::from(SPINNER_FRAMES[state.spinner_idx].green()).left_aligned());
+        }
+
+        statusbar = statusbar.title(Line::from(state.status.to_string().yellow()).left_aligned());
+    };
+
+    if state.yolo {
+        statusbar = statusbar.title(Line::from("[yolo]".red()).left_aligned());
+    }
+
+    if state.completion_tokens > 0 && state.prompt_tokens > 0 {
+        statusbar = statusbar.title(
+            Line::from(vec![
+                "(".yellow(),
+                "↑".green(),
+                state.prompt_tokens.to_string().blue(),
+                "|".yellow(),
+                "↓".green(),
+                state.completion_tokens.to_string().blue(),
+                "|".yellow(),
+                "≈".green(),
+                state.total_tokens.to_string().blue(),
+                ")".yellow(),
+            ])
+            .right_aligned(),
+        );
+    }
+
+    let provider = AppConfig::config().model.provider;
+    let model = AppConfig::config().model.name;
+    let reasoning = AppConfig::config().model.reasoning;
+    statusbar = statusbar.title(Line::from(format!("{provider}/{model}:{reasoning}").yellow()).right_aligned());
+
+    statusbar
+}

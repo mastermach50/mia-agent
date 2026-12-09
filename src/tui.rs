@@ -1,5 +1,618 @@
-use anyhow::Result;
+use std::{borrow::Cow, time::Duration};
 
-pub async fn run(new: bool) -> Result<()> {
+use anyhow::{Context, Result};
+use crossterm::{
+    event::{
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, KeyCode, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags, MouseEventKind,
+        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    },
+    execute,
+    terminal::supports_keyboard_enhancement,
+};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Direction, Layout},
+    style::Stylize,
+    text::Line,
+    widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
+};
+use ratatui_textarea::{TextArea, WrapMode};
+use textwrap::WordSplitter;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::{
+    agent_loop::{AgentEvent, AgentHandle, PermissionRequest},
+    agent_tools::ToolRegistry,
+    config::AppConfig,
+    providers::{Message, Role, Status},
+    sessions::Session,
+    system_prompt::tui_system_prompt,
+    tui::statusbar::{SPINNER_FRAMES, create_statusbar},
+};
+
+mod statusbar;
+
+const PLACEHOLDER: &str = "Type something...";
+const PLACEHOLDER_BUSY: &str = "Executing... Press Ctrl+C to cancel";
+
+pub async fn run(new_session: bool) -> Result<()> {
+    let mut state = AppState::new();
+
+    if new_session {
+        state.session = Session::new("user", "tui", "tui");
+        state
+            .session
+            .history
+            .set_system_prompt(tui_system_prompt(None)?);
+        state.send_harness_message("New session creted")?;
+    } else {
+        match Session::load_last_session("user", "tui", "tui") {
+            Ok(session) => {
+                state.session = session;
+                state.re_render_messages();
+                state.send_harness_message("Loaded last session")?;
+            }
+            Err(_) => {
+                state.session = Session::new("user", "tui", "tui");
+                state
+                    .session
+                    .history
+                    .set_system_prompt(tui_system_prompt(None)?);
+                state.send_harness_message("No previous session found")?;
+                state.send_harness_message("New session created")?;
+            }
+        };
+    };
+
+    let mut terminal = ratatui::init();
+    execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture)
+        .context("Failed to enable bracketed paste")?;
+
+    if supports_keyboard_enhancement()? {
+        execute!(
+            std::io::stdout(),
+            PushKeyboardEnhancementFlags(
+                KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                    | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+            ),
+        )
+        .context("Failed to push keyboard enhancement flags")?;
+    }
+
+    while !state.exit {
+        state.handle_agent_events()?;
+        state.handle_input_events()?;
+
+        if state.redraw {
+            terminal.clear()?;
+            state.redraw = false;
+        }
+
+        state.recalc();
+        terminal.draw(|f| state.draw_frame(f))?;
+    }
+
+    state.session.save()?;
+    execute!(
+        std::io::stdout(),
+        DisableBracketedPaste,
+        DisableMouseCapture
+    )
+    .context("Failed to disable bracketed paste")?;
+    if supports_keyboard_enhancement()? {
+        execute!(std::io::stdout(), PopKeyboardEnhancementFlags)
+            .context("Failed to pop keyboard enhancement flags")?;
+    }
+    ratatui::restore();
+
     Ok(())
+}
+
+struct AppState {
+    exit: bool,
+    redraw: bool,
+
+    /// (width, height)
+    term_size: (u16, u16),
+
+    session: Session,
+    agent_handle: AgentHandle,
+    agent_event_rx: UnboundedReceiver<AgentEvent>,
+
+    rendered_messages: Vec<Vec<Line<'static>>>,
+    partial_message: Option<Message>,
+    rendered_partial_message: Option<Vec<Line<'static>>>,
+    partial_tool_output: Option<String>,
+    rendered_partial_tool_output: Option<Vec<Line<'static>>>,
+    scroll_offset: usize,
+    auto_scroll: bool,
+
+    permission_request: Option<PermissionRequest>,
+
+    prompt_tokens: u64,
+    completion_tokens: u64,
+    total_tokens: u64,
+
+    status: Status,
+    spinner_idx: usize,
+    input: TextArea<'static>,
+
+    yolo: bool,
+}
+
+impl AppState {
+    fn new() -> Self {
+        let (agent_handle, agent_event_rx) = AgentHandle::new();
+        let term_size = crossterm::terminal::size().expect("Failed to get terminal size");
+
+        let mut input = TextArea::default();
+        input.set_wrap_mode(WrapMode::WordOrGlyph);
+        input.set_placeholder_text(PLACEHOLDER);
+
+        Self {
+            exit: false,
+            redraw: false,
+            term_size,
+            session: Session::default(),
+            agent_handle,
+            agent_event_rx,
+            rendered_messages: Vec::new(),
+            partial_message: None,
+            rendered_partial_message: None,
+            partial_tool_output: None,
+            rendered_partial_tool_output: None,
+            scroll_offset: 0,
+            auto_scroll: true,
+            permission_request: None,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            total_tokens: 0,
+            status: Status::Empty,
+            spinner_idx: 0,
+            input,
+            yolo: true,
+        }
+    }
+
+    fn draw_frame(&self, frame: &mut Frame) {
+        let area = frame.area();
+
+        let chunks = Layout::default()
+            .constraints([
+                Constraint::Min(3),                             // Chat
+                Constraint::Length(1),                          // Statusbar
+                Constraint::Length(self.input_height() as u16), // Input
+            ])
+            .split(area);
+
+        let chat_chunk = chunks[0];
+        let chat_chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(1), Constraint::Length(1)])
+            .split(chat_chunk);
+        let chat_area = chat_chunks[0];
+        let scrollbar_area = chat_chunks[1];
+
+        let statusbar_area = chunks[1];
+        let input_area = chunks[2];
+
+        // Chat
+        let visible: Vec<Line> = self
+            .rendered_messages
+            .iter()
+            .flatten()
+            .chain(self.rendered_partial_message.iter().flatten())
+            .chain(self.rendered_partial_tool_output.iter().flatten())
+            .skip(self.scroll_offset)
+            .take(chat_area.height as usize)
+            .cloned()
+            .collect();
+        frame.render_widget(Paragraph::new(visible), chat_area);
+
+        // Scrollbar
+        let mut scrollbar_state = ScrollbarState::new(self.max_scroll() + 1)
+            .position(self.scroll_offset)
+            .viewport_content_length(chat_area.height as usize);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight).track_symbol(Some("│")),
+            scrollbar_area,
+            &mut scrollbar_state,
+        );
+
+        // Statusbar
+        let statusbar = create_statusbar(self);
+        frame.render_widget(statusbar, statusbar_area);
+
+        // Input Area
+        frame.render_widget(&self.input, input_area);
+    }
+
+    fn recalc(&mut self) {
+        self.spinner_idx = (self.spinner_idx + 1) % SPINNER_FRAMES.len();
+        self.recalculate_scroll_offset();
+    }
+
+    fn input_height(&self) -> usize {
+        let width = (self.term_size.0 as usize).max(1);
+        let opts = textwrap::Options::new(width)
+            .word_splitter(WordSplitter::NoHyphenation)
+            .break_words(true);
+
+        let lines: usize = self
+            .input
+            .lines()
+            .iter()
+            .map(|l| textwrap::wrap(l, &opts).len().max(1))
+            .sum();
+
+        let cap = (self.term_size.1 as usize / 3).max(1);
+        lines.clamp(1, cap)
+    }
+
+    fn submit(&mut self) -> Result<()> {
+        if self.input.is_empty() {
+            return Ok(());
+        }
+
+        // Cancel the current turn and detach from it
+        self.cancel_turn()?;
+        let (agent_handle, agent_event_rx) = AgentHandle::new();
+        self.agent_handle = agent_handle;
+        self.agent_event_rx = agent_event_rx;
+
+        // Get the input content
+        let lines = self.input.lines();
+        let content = lines.join("\n");
+        self.input.clear();
+
+        // Add the message to history and also render it
+        let message = Message::new(Role::User, content);
+        self.rendered_messages.push(self.render_message(&message));
+        self.session.history.add_message(message);
+        self.session.save()?;
+
+        // Snap to the end of the chat
+        self.auto_scroll = true;
+
+        // Call the agent
+        self.agent_handle.reset_cancellation();
+        let history = self.session.history.clone();
+        let session_id = self.session.get_extended_session_id();
+        let stream = AppConfig::config().tui.streaming;
+        let handle = self.agent_handle.clone();
+        let tx = handle.tx.clone(); // adjust to your AgentHandle's sender
+        tokio::spawn(async move {
+            if let Err(e) = crate::agent_loop::run_agent(history, &session_id, stream, handle).await
+            {
+                let _ = tx.send(AgentEvent::HarnessMessage(format!("Agent error: {e:#}")));
+                let _ = tx.send(AgentEvent::AssistantStatusUpdate(Status::Empty));
+            }
+        });
+
+        Ok(())
+    }
+
+    fn send_harness_message(&mut self, content: &str) -> Result<()> {
+        let msg = Message::new_harness_message(content);
+        // Harness messages sent by the tui do not need to be added
+        // to the message history
+
+        let rendered = self.render_message(&msg);
+        self.rendered_messages.push(rendered);
+
+        Ok(())
+    }
+
+    fn render_message(&self, msg: &Message) -> Vec<Line<'static>> {
+        let mut output: Vec<Line<'static>> = Vec::new();
+
+        let username = match msg.role {
+            Role::Assistant => "Mia".cyan(),
+            Role::Harness => "Harness".light_blue(),
+            Role::User => AppConfig::config().tui.username.green().into(),
+            Role::System => {
+                return Vec::new();
+            }
+            Role::Tool => {
+                return Vec::new();
+            }
+        };
+
+        output.push(Line::from(vec![username, " ▼".into()]));
+
+        if let Some(reasoning) = msg.reasoning.clone()
+            && !reasoning.is_empty()
+        {
+            let chunks = split_by_width(&reasoning, self.chat_width().saturating_sub(2));
+
+            for chunk in chunks {
+                output.push(Line::from(vec![
+                    "┃ ".magenta().into(),
+                    chunk.gray().italic(),
+                ]));
+            }
+        }
+
+        if let Some(content) = msg.content.clone()
+            && !content.is_empty()
+        {
+            let chunks = split_by_width(&content, self.chat_width());
+
+            for chunk in chunks {
+                output.push(Line::from(chunk));
+            }
+        }
+
+        if let Some(tool_calls) = msg.tool_calls.clone() {
+            for tool_call in tool_calls {
+                let name = tool_call.function.name;
+                let args = tool_call.function.arguments;
+                let icon = ToolRegistry::tool_icon(&name);
+                let short = ToolRegistry::tool_short(&name, &args);
+                output.push(Line::from(format!("[ {icon} {name}: {short}]")).blue());
+            }
+        }
+
+        output
+    }
+
+    fn re_render_messages(&mut self) {
+        self.rendered_messages.clear();
+
+        for message in &self.session.history.messages {
+            self.rendered_messages.push(self.render_message(message))
+        }
+    }
+
+    fn content_height(&self) -> usize {
+        self.rendered_messages.iter().map(Vec::len).sum::<usize>()
+            + self.rendered_partial_message.as_ref().map_or(0, Vec::len)
+            + self
+                .rendered_partial_tool_output
+                .as_ref()
+                .map_or(0, Vec::len)
+    }
+
+    fn viewport_height(&self) -> usize {
+        // statusbar (1) + input
+        (self.term_size.1 as usize).saturating_sub(self.input_height() + 1)
+    }
+
+    fn max_scroll(&self) -> usize {
+        self.content_height().saturating_sub(self.viewport_height())
+    }
+
+    fn chat_width(&self) -> usize {
+        (self.term_size.0 as usize).saturating_sub(1).max(1)
+    }
+
+    fn cancel_turn(&mut self) -> Result<()> {
+        self.agent_handle.cancel.cancel();
+        self.partial_message = None;
+        self.rendered_partial_message = None;
+        self.partial_tool_output = None;
+        self.rendered_partial_tool_output = None;
+        self.permission_request = None;
+        self.input.set_placeholder_text(PLACEHOLDER);
+        self.status.clear();
+        self.session.save()
+    }
+
+    fn recalculate_scroll_offset(&mut self) {
+        let max_scroll = self.max_scroll();
+
+        if self.auto_scroll {
+            self.scroll_offset = max_scroll;
+        }
+
+        if self.scroll_offset >= max_scroll {
+            self.scroll_offset = max_scroll;
+            self.auto_scroll = true;
+        }
+    }
+
+    fn handle_agent_events(&mut self) -> Result<()> {
+        while let Ok(event) = self.agent_event_rx.try_recv() {
+            match event {
+                AgentEvent::AssistantMessage(msg) => {
+                    // Add it to the history
+                    self.session.history.add_message(msg.clone());
+                    self.session.save()?;
+
+                    // Clear Partial message and tool output
+                    self.partial_message = None;
+                    self.rendered_partial_message = None;
+                    self.partial_tool_output = None;
+                    self.rendered_partial_tool_output = None;
+
+                    // Clear permission request
+                    self.permission_request = None;
+
+                    // Update Usage
+                    if let Some(usage) = &msg.usage {
+                        self.prompt_tokens = usage.prompt_tokens;
+                        self.completion_tokens += usage.completion_tokens;
+                        self.total_tokens = usage.total_tokens;
+                    }
+
+                    self.rendered_messages.push(self.render_message(&msg))
+                }
+                AgentEvent::AssistantStatusUpdate(status) => {
+                    self.status = status;
+
+                    if status.is_empty() {
+                        self.input.set_placeholder_text(PLACEHOLDER);
+                    } else {
+                        self.input
+                            .set_placeholder_text(PLACEHOLDER_BUSY)
+                    }
+                }
+                AgentEvent::HarnessMessage(content) => {
+                    self.send_harness_message(&content)?;
+                }
+                AgentEvent::HistoryUpdate(history) => {
+                    self.session.history = history;
+                    self.session.save()?;
+                }
+                AgentEvent::PartialAssistantMessage(par_msg) => {
+                    let partial = self.partial_message.get_or_insert_with(|| Message {
+                        role: par_msg.role.clone(),
+                        model: None,
+                        reasoning: Some(String::new()),
+                        content: Some(String::new()),
+                        tool_calls: None,
+                        tool_call_id: None,
+                        usage: None,
+                    });
+
+                    if let Some(r) = &par_msg.reasoning {
+                        partial
+                            .reasoning
+                            .get_or_insert_with(String::new)
+                            .push_str(r);
+                    }
+                    if let Some(c) = &par_msg.content {
+                        partial.content.get_or_insert_with(String::new).push_str(c);
+                    }
+
+                    if let Some(m) = &self.partial_message {
+                        self.rendered_partial_message = Some(self.render_message(m));
+                    }
+                }
+                AgentEvent::PartialToolOutput { stdout, stderr } => {
+                    if self.partial_tool_output.is_none() {
+                        self.partial_tool_output = Some(String::new());
+                    }
+
+                    if let Some(stdout) = stdout {
+                        self.partial_tool_output.as_mut().unwrap().push_str(&stdout);
+                    }
+
+                    if let Some(stderr) = stderr {
+                        self.partial_tool_output.as_mut().unwrap().push_str(&stderr);
+                    }
+
+                    self.rendered_partial_tool_output = Some(Vec::new());
+                    let lines = split_by_width(
+                        &self.partial_tool_output.clone().unwrap(),
+                        self.chat_width(),
+                    );
+                    for line in lines {
+                        self.rendered_partial_tool_output
+                            .as_mut()
+                            .unwrap()
+                            .push(Line::from(line));
+                    }
+                }
+                AgentEvent::PermissionRequest(request) => {
+                    if self.yolo {
+                        request.response.send(true).unwrap();
+                        continue;
+                    }
+
+                    // TODO implement non yolo permission request handling
+                    self.permission_request = Some(request);
+                    self.status = Status::PermissionRequired;
+                }
+                AgentEvent::ToolOutput { stdout, stderr } => {
+                    self.partial_tool_output = None;
+                    self.rendered_partial_tool_output = None;
+
+                    let mut rendered = Vec::new();
+                    for line in split_by_width(&stdout, self.chat_width()) {
+                        rendered.push(Line::from(line));
+                    }
+                    for line in split_by_width(&stderr, self.chat_width()) {
+                        rendered.push(Line::from(line).red());
+                    }
+                    self.rendered_messages.push(rendered);
+                }
+                AgentEvent::ToolResponseMessage(msg) => {
+                    self.session.history.add_message(msg);
+                    self.session.save()?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn handle_input_events(&mut self) -> Result<()> {
+        let timeout = Duration::from_millis(16);
+        if event::poll(timeout)? {
+            match event::read()? {
+                Event::Key(key_event) if key_event.kind != KeyEventKind::Release => {
+                    let mut consumed = false;
+                    match key_event.code {
+                        KeyCode::F(5) => {
+                            self.redraw = true;
+                            consumed = true;
+                        }
+                        KeyCode::Enter => {
+                            if key_event.modifiers.is_empty() {
+                                self.submit()?;
+                            }
+
+                            if key_event.modifiers.contains(KeyModifiers::ALT)
+                                || key_event.modifiers.contains(KeyModifiers::SHIFT)
+                            {
+                                self.input.insert_newline();
+                            }
+                            consumed = true;
+                        }
+                        KeyCode::Char('c')
+                            if key_event.modifiers.contains(KeyModifiers::CONTROL) =>
+                        {
+                            if self.status.is_empty() {
+                                self.exit = true;
+                            } else {
+                                self.cancel_turn()?;
+                            }
+                            consumed = true;
+                        }
+                        _ => {}
+                    }
+                    if !consumed {
+                        self.input.input(key_event);
+                    }
+                }
+                Event::Mouse(mouse_event) => match mouse_event.kind {
+                    MouseEventKind::ScrollUp => {
+                        self.auto_scroll = false;
+                        self.scroll_offset = self.scroll_offset.saturating_sub(2);
+                    }
+                    MouseEventKind::ScrollDown => {
+                        let max = self.max_scroll();
+                        self.scroll_offset = (self.scroll_offset + 2).min(max);
+                        if self.scroll_offset >= max {
+                            self.auto_scroll = true;
+                        }
+                    }
+                    _ => {}
+                },
+                Event::Paste(text) => {
+                    self.input.insert_str(&text);
+                }
+                Event::Resize(width, height) => {
+                    self.term_size = (width, height);
+                    self.re_render_messages();
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+fn split_by_width(content: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let content = content.replace('\r', "").replace('\t', "    ");
+
+    let opts = textwrap::Options::new(width).word_splitter(WordSplitter::NoHyphenation);
+
+    textwrap::wrap(&content, opts)
+        .into_iter()
+        .map(Cow::into_owned)
+        .collect()
 }

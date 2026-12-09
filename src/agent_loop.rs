@@ -20,7 +20,7 @@ use crate::config::AppConfig;
 /// Can be used to cancel execution.
 #[derive(Debug, Clone)]
 pub struct AgentHandle {
-    tx: UnboundedSender<AgentEvent>,
+    pub tx: UnboundedSender<AgentEvent>,
     pub cancel: CancellationToken,
 }
 
@@ -54,13 +54,13 @@ impl AgentHandle {
     ///
     /// The agent handle needs to be passed to the `agent_loop::run_agent` when calling it.
     /// The event reciever will receive agent events from the agent while it is running.
-    pub fn new() -> (UnboundedReceiver<AgentEvent>, Self) {
+    pub fn new() -> (Self, UnboundedReceiver<AgentEvent>) {
         let (tx, rx) = mpsc::unbounded_channel::<AgentEvent>();
         let cancel = CancellationToken::new();
 
         trace!("Agent handle created");
 
-        (rx, AgentHandle { tx, cancel })
+        (AgentHandle { tx, cancel }, rx)
     }
 
     pub fn reset_cancellation(&mut self) {
@@ -101,12 +101,12 @@ impl AgentHandle {
         trace!("Tool call response message sent");
     }
 
-    fn harness_msg(&self, msg: impl ToString) {
+    fn harness_msg(&self, content: impl ToString) {
         self.tx
-            .send(AgentEvent::HarnessMessage(msg.to_string()))
+            .send(AgentEvent::HarnessMessage(content.to_string()))
             .unwrap();
 
-        trace!("Harness message sent ({})", msg.to_string());
+        trace!("Harness message sent ({})", content.to_string());
     }
 
     fn update_history(&self, history: History) {
@@ -314,7 +314,8 @@ pub async fn run_agent(
             continue;
         }
 
-        // If the assistant did not request any more tool calls then break the loop
+        // If the assistant did not request any more tool calls then clear the status and break the loop
+        handle.assistant_status_update(Status::Empty);
         break;
     }
 

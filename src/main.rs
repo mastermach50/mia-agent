@@ -105,9 +105,9 @@ async fn main() -> Result<()> {
             info!("Starting TUI...");
             tui::run(new).await?;
         }
-        Some(cli::SubCommands::Gui) => {
+        Some(cli::SubCommands::Gui { new }) => {
             info!("Starting GUI...");
-            gui::run().await?;
+            gui::run(new).await?;
         }
         None => {
             println!("No command provided. Use --help for usage.");

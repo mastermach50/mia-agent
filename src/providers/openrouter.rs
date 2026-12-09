@@ -13,7 +13,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent_tools::ToolRegistry,
-    config::AppConfig,
     providers::{
         Completion, History, Model, PartialMessageCallback, Provider, StatusCallback, openai_compat,
     },

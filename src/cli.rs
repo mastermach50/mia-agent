@@ -41,7 +41,11 @@ pub enum SubCommands {
     },
 
     /// Run the gpui based GUI
-    Gui,
+    Gui {
+        /// Start a new session
+        #[arg(short, long)]
+        new: bool,
+    },
 }
 
 #[derive(Subcommand)]

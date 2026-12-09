@@ -1,995 +1,1000 @@
-use std::collections::{HashMap, VecDeque};
+//! GPUI based GUI for Mia.
+//!
+//! Layout (see the design guide):
+//!   - collapsible sidebar: logo, "New Chat", session list (untitled sessions show their id)
+//!   - header with the session title (+ hamburger when the sidebar is collapsed)
+//!   - chat column: user bubbles, assistant text, `[ icon tool ]` lines, spinner
+//!   - input pill with attach (+) and send / stop button
+//!   - footer: status, prompt / completion / total tokens, model + reasoning dropdowns
+//!
+//! The model / reasoning dropdowns are display-only for now.
+
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::Local;
-use gpui_kit::base::StyledExt;
-use gpui_kit::component::{
-    ActiveTheme as _, Theme, ThemeMode,
-    button::{Button, ButtonVariants as _},
-    input::{Input, InputEvent, InputState},
-    scroll::ScrollableElement as _,
-    spinner::Spinner,
+use gpui_kit::gpui::{
+    App, Application, Bounds, Context, Div, FocusHandle, FontWeight, KeyDownEvent, Pixels,
+    ScrollHandle, Stateful, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, rgba, size,
 };
-use gpui_kit::*;
-use tokio::runtime::Handle as TokioHandle;
-use tokio::task::JoinHandle;
+use gpui_kit::{IntoElement, Render};
+use log::warn;
+use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    agent_loop::{self, AgentEvent, AgentHandle, PermissionRequest},
-    agent_tools::ToolRegistry,
-    config::AppConfig,
-    providers::{History, Message, ProviderRegistry, Status, ToolCall},
-    sessions::Session,
-    system_prompt::get_system_prompt,
-};
+use crate::agent_loop::{AgentEvent, AgentHandle, PermissionRequest, run_agent};
+use crate::agent_tools::ToolRegistry;
+use crate::config::AppConfig;
+use crate::providers::{Message, Role, Status};
+use crate::sessions::{Session, list_sessions};
+use crate::system_prompt::get_system_prompt;
 
-// Role & status palette (dark mode)
-const COLOR_USER: u32 = 0x4ade80; // Green
-const COLOR_AGENT: u32 = 0x60a5fa; // Blue
-const COLOR_AGENT_BORDER: u32 = 0x3b82f6; // Deeper blue accent
-const COLOR_HARNESS: u32 = 0x22d3ee; // Cyan
-const COLOR_TOOL: u32 = 0xfbbf24; // Amber
-const COLOR_ERROR: u32 = 0xf87171; // Red
-const COLOR_WARN: u32 = 0xfb923c; // Orange
-const COLOR_THINKING: u32 = 0xc084fc; // Purple
+// ---------------------------------------------------------------------------
+// Design tokens
+// ---------------------------------------------------------------------------
 
-struct MetaTooltip {
-    lines: Vec<String>,
+/// The design guide is drawn at 1920x1200. Every dimension below is written in
+/// design pixels and multiplied by this, so the whole UI can be resized from
+/// this one constant.
+const SCALE: f32 = 0.8;
+
+fn s(v: f32) -> Pixels {
+    px(v * SCALE)
 }
 
-impl Render for MetaTooltip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .max_w(px(540.))
-            .px_2p5()
-            .py_1p5()
-            .rounded_md()
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().secondary)
-            .font_family("monospace")
-            .text_xs()
-            .text_color(cx.theme().foreground)
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .children(self.lines.iter().cloned())
-    }
+const BG: u32 = 0x131313;
+const SIDEBAR_TOP: u32 = 0x111118;
+const SIDEBAR_BOTTOM: u32 = 0x2121a8;
+const SELECTED_BG: u32 = 0x3a3a52;
+const BUBBLE_BG: u32 = 0x242424;
+const ACCENT: u32 = 0x2222b0;
+const TOOL_BLUE: u32 = 0x2f7de1;
+const MUTED: u32 = 0x8a8a8a;
+const LINE: u32 = 0xffffff;
+const SIDEBAR_LINE: u32 = 0x6a6a6a;
+const STATUS_IDLE: u32 = 0xf5b800;
+const STATUS_ACTIVE: u32 = 0x4ade80;
+const STATUS_WARN: u32 = 0xfb923c;
+
+const CONTENT_MAX_WIDTH: f32 = 1283.0;
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+const PLATFORM: &str = "gui";
+const CHANNEL: &str = "main";
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+struct SessionEntry {
+    id: String,
+    title: String,
 }
 
-fn meta_tooltip(lines: Vec<String>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |_, cx| {
-        let lines = lines.clone();
-        cx.new(|_| MetaTooltip { lines }).into()
-    }
-}
+struct MiaGui {
+    rt: Handle,
 
-fn message_tooltip_lines(timestamp: &str, msg: &Message, extra: &[String]) -> Vec<String> {
-    let mut lines = vec![
-        format!("Time: {timestamp}"),
-        format!("Role: {:?}", msg.role),
-    ];
-
-    if let Some(model) = &msg.model {
-        lines.push(format!("Model: {model}"));
-    }
-    if let Some(tool_call_id) = &msg.tool_call_id {
-        lines.push(format!("Tool Call ID: {tool_call_id}"));
-    }
-    if let Some(usage) = &msg.usage {
-        lines.push(format!(
-            "Tokens: {} prompt / {} completion / {} total",
-            usage.prompt_tokens, usage.completion_tokens, usage.total_tokens
-        ));
-    }
-    if let Some(content) = &msg.content {
-        lines.push(format!("Content: {} chars", content.chars().count()));
-    }
-    if let Some(reasoning) = &msg.reasoning {
-        lines.push(format!("Reasoning: {} chars", reasoning.chars().count()));
-    }
-    if let Some(tool_calls) = &msg.tool_calls
-        && !tool_calls.is_empty()
-    {
-        lines.push(format!("Tool Calls ({}):", tool_calls.len()));
-        for tc in tool_calls {
-            lines.push(format!(
-                "  • [{}] {} (type: {})",
-                tc.id, tc.function.name, tc.type_field
-            ));
-            lines.push(format!("    args: {}", tc.function.arguments));
-        }
-    }
-
-    lines.extend(extra.iter().cloned());
-    lines
-}
-
-enum ChatItem {
-    User {
-        timestamp: String,
-        msg: Message,
-    },
-    Assistant {
-        timestamp: String,
-        msg: Message,
-    },
-    Tool {
-        timestamp: String,
-        tool_name: Option<String>,
-        stdout: String,
-        stderr: String,
-        msg: Option<Message>,
-    },
-    Harness {
-        timestamp: String,
-        msg: Message,
-    },
-}
-
-struct ChatApp {
-    rt_handle: TokioHandle,
     session: Session,
-    history: History,
-    items: Vec<ChatItem>,
-    tool_call_names: HashMap<String, String>,
-    pending_tool_names: VecDeque<String>,
-    streaming_started_at: Option<String>,
-    streaming_reasoning: String,
-    streaming_content: String,
+    entries: Vec<SessionEntry>,
+
+    /// Streamed assistant text that has not been committed to history yet
+    partial: String,
     status: Status,
-    is_running: bool,
-    is_cancelling: bool,
-    cancel_token: Option<CancellationToken>,
-    agent_task: Option<JoinHandle<()>>,
+    /// Some(token) while an agent run is in flight
+    run: Option<CancellationToken>,
     pending_permission: Option<PermissionRequest>,
-    input: Entity<InputState>,
-    scroll_handle: ScrollHandle,
-    _subscriptions: Vec<Subscription>,
+
+    sidebar_open: bool,
+
+    input: String,
+    /// Byte offset into `input`
+    cursor: usize,
+    focus: FocusHandle,
+    chat_scroll: ScrollHandle,
+    spinner_frame: usize,
 }
 
-impl ChatApp {
-    fn new(rt_handle: TokioHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let cfg = AppConfig::config();
-        let session = Session::new(&cfg.tui.username, "desktop", "gui");
-        let mut history = History::new();
-        if let Ok(prompt) = get_system_prompt() {
-            history.set_system_prompt(prompt);
-        }
+fn display_title(id: &str, title: &str) -> String {
+    if title.trim().is_empty() {
+        id.to_string()
+    } else {
+        title.to_string()
+    }
+}
 
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Send a message..."));
-        let sub = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
-            if let InputEvent::PressEnter {
-                secondary: false,
-                shift: false,
-            } = event
-                && !this.is_running
-            {
-                this.submit_prompt(window, cx);
-            }
-        });
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
 
-        Self {
-            rt_handle,
+fn owner() -> String {
+    AppConfig::config().tui.username
+}
+
+impl MiaGui {
+    fn new(new: bool, rt: Handle, cx: &mut Context<Self>) -> Self {
+        let owner = owner();
+        let session = if new {
+            Session::new(&owner, PLATFORM, CHANNEL)
+        } else {
+            Session::load_last_session(&owner, PLATFORM, CHANNEL)
+                .unwrap_or_else(|_| Session::new(&owner, PLATFORM, CHANNEL))
+        };
+
+        let mut this = Self {
+            rt,
             session,
-            history,
-            items: Vec::new(),
-            tool_call_names: HashMap::new(),
-            pending_tool_names: VecDeque::new(),
-            streaming_started_at: None,
-            streaming_reasoning: String::new(),
-            streaming_content: String::new(),
+            entries: Vec::new(),
+            partial: String::new(),
             status: Status::Empty,
-            is_running: false,
-            is_cancelling: false,
-            cancel_token: None,
-            agent_task: None,
+            run: None,
             pending_permission: None,
-            input,
-            scroll_handle: ScrollHandle::new(),
-            _subscriptions: vec![sub],
-        }
-    }
+            sidebar_open: true,
+            input: String::new(),
+            cursor: 0,
+            focus: cx.focus_handle(),
+            chat_scroll: ScrollHandle::new(),
+            spinner_frame: 0,
+        };
+        this.refresh_entries();
 
-    fn now_timestamp() -> String {
-        Local::now().format("%H:%M:%S").to_string()
-    }
-
-    fn total_token_usage(&self) -> (u64, u64, u64) {
-        self.items
-            .iter()
-            .fold((0, 0, 0), |(prompt, completion, total), item| {
-                if let ChatItem::Assistant {
-                    msg: Message {
-                        usage: Some(u), ..
-                    },
-                    ..
-                } = item
-                {
-                    (
-                        prompt + u.prompt_tokens,
-                        completion + u.completion_tokens,
-                        total + u.total_tokens,
-                    )
-                } else {
-                    (prompt, completion, total)
-                }
-            })
-    }
-
-    fn status_indicator(&self) -> (&'static str, String, Rgba) {
-        if self.is_cancelling {
-            return ("■", "Stopping...".to_string(), rgb(COLOR_ERROR));
-        }
-
-        match self.status {
-            Status::Empty if self.is_running => ("◉", "Running".to_string(), rgb(COLOR_HARNESS)),
-            Status::Empty => ("●", "Idle".to_string(), rgb(COLOR_USER)),
-            Status::Waiting => ("◉", self.status.to_string(), rgb(COLOR_HARNESS)),
-            Status::WaitingOutRateLimit(..) => ("▲", self.status.to_string(), rgb(COLOR_WARN)),
-            Status::Thinking => ("◈", self.status.to_string(), rgb(COLOR_THINKING)),
-            Status::Typing => ("◉", self.status.to_string(), rgb(COLOR_AGENT)),
-            Status::GeneratingToolCalls => ("◈", self.status.to_string(), rgb(COLOR_AGENT)),
-            Status::CallingTools => ("⚙", self.status.to_string(), rgb(COLOR_TOOL)),
-        }
-    }
-
-    fn submit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_running {
-            return;
-        }
-
-        let prompt = self.input.read(cx).value().trim().to_string();
-        if prompt.is_empty() {
-            return;
-        }
-
-        self.input.update(cx, |state, cx| {
-            state.set_value("", window, cx);
-        });
-
-        let user_msg = Message::new_user_message(prompt);
-        self.items.push(ChatItem::User {
-            timestamp: Self::now_timestamp(),
-            msg: user_msg.clone(),
-        });
-        self.history.add_message(user_msg);
-        self.streaming_started_at = None;
-        self.streaming_reasoning.clear();
-        self.streaming_content.clear();
-        self.status = Status::Waiting;
-        self.is_running = true;
-        self.is_cancelling = false;
-
-        let (mut rx, handle) = AgentHandle::new();
-        self.cancel_token = Some(handle.cancel.clone());
-
-        let history_snapshot = self.history.clone();
-        let session_id = self.session.get_extended_session_id();
-        let stream = AppConfig::config().tui.streaming;
-
-        let join_handle = self.rt_handle.spawn(async move {
-            if let Err(err) =
-                agent_loop::run_agent(history_snapshot, &session_id, stream, handle).await
-            {
-                log::error!("Agent loop failed: {err}");
-            }
-        });
-        self.agent_task = Some(join_handle);
-
-        cx.spawn(async move |this, cx: &mut AsyncApp| {
-            while let Some(event) = rx.recv().await {
-                if this
-                    .update(cx, |view, cx| view.on_agent_event(event, cx))
-                    .is_err()
-                {
+        // Spinner ticker, only repaints while a run is active
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(90))
+                    .await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if this.is_running() {
+                            this.spinner_frame = this.spinner_frame.wrapping_add(1);
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
                     break;
                 }
             }
-
-            let _ = this.update(cx, |view, cx| {
-                if view.is_cancelling {
-                    let already_logged = matches!(
-                        view.items.last(),
-                        Some(ChatItem::Harness { msg, .. })
-                            if msg.content.as_deref().is_some_and(|c| c.contains("cancelled"))
-                    );
-                    if !already_logged {
-                        view.items.push(ChatItem::Harness {
-                            timestamp: Self::now_timestamp(),
-                            msg: Message::new_harness_message("Assistant turn cancelled."),
-                        });
-                    }
-                    let _ = view.session.save();
-                }
-                view.is_running = false;
-                view.is_cancelling = false;
-                view.status = Status::Empty;
-                view.cancel_token = None;
-                view.agent_task = None;
-                view.pending_permission = None;
-                view.streaming_started_at = None;
-                cx.notify();
-            });
         })
         .detach();
 
-        self.scroll_handle.scroll_to_bottom();
-        cx.notify();
+        this.chat_scroll.scroll_to_bottom();
+        this
     }
 
-    fn stop_agent(&mut self, cx: &mut Context<Self>) {
-        if !self.is_running {
-            return;
-        }
+    fn is_running(&self) -> bool {
+        self.run.is_some()
+    }
 
-        if let Some(req) = self.pending_permission.take() {
-            let _ = req.response.send(false);
-        }
+    // --- Sessions ---------------------------------------------------------
 
-        // Second click forces immediate task abort if cooperative cancellation hasn't completed.
-        if self.is_cancelling {
-            if let Some(task) = self.agent_task.take() {
-                task.abort();
-            }
-            cx.notify();
-            return;
-        }
+    fn refresh_entries(&mut self) {
+        let mut sessions = list_sessions(false).unwrap_or_default();
+        sessions.sort_by(|a, b| b.modified.cmp(&a.modified));
 
-        self.is_cancelling = true;
-        if let Some(cancel) = &self.cancel_token {
-            cancel.cancel();
-        }
-
-        // Give the agent loop a brief window to unwind cleanly before aborting blocking HTTP/sleeps.
-        if let Some(task) = &self.agent_task {
-            let abort_handle = task.abort_handle();
-            self.rt_handle.spawn(async move {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                if !abort_handle.is_finished() {
-                    abort_handle.abort();
+        self.entries = sessions
+            .into_iter()
+            .map(|session| {
+                let title = display_title(&session.id, &session.title);
+                SessionEntry {
+                    id: session.id,
+                    title,
                 }
-            });
-        }
+            })
+            .collect();
 
+        // A brand new session is not on disk until the first message is sent
+        if !self.entries.iter().any(|e| e.id == self.session.id) {
+            self.entries.insert(
+                0,
+                SessionEntry {
+                    id: self.session.id.clone(),
+                    title: display_title(&self.session.id, &self.session.title),
+                },
+            );
+        }
+    }
+
+    fn new_chat(&mut self, cx: &mut Context<Self>) {
+        if self.is_running() {
+            return;
+        }
+        self.session = Session::new(&owner(), PLATFORM, CHANNEL);
+        self.partial.clear();
+        self.refresh_entries();
         cx.notify();
     }
 
-    fn respond_permission(&mut self, allow: bool, cx: &mut Context<Self>) {
-        if let Some(req) = self.pending_permission.take() {
-            let _ = req.response.send(allow);
-            cx.notify();
+    fn select_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        // Switching mid-run would route agent events into the wrong session
+        if self.is_running() || id == self.session.id {
+            return;
         }
+        match Session::load(id) {
+            Ok(session) => {
+                self.session = session;
+                self.partial.clear();
+                self.chat_scroll.scroll_to_bottom();
+            }
+            Err(err) => warn!("Failed to load session {id}: {err:#}"),
+        }
+        cx.notify();
     }
 
-    fn on_agent_event(&mut self, event: AgentEvent, cx: &mut Context<Self>) {
+    fn token_totals(&self) -> (u64, u64, u64) {
+        self.session
+            .history
+            .messages
+            .iter()
+            .filter_map(|m| m.usage.as_ref())
+            .fold((0, 0, 0), |(p, c, t), u| {
+                (p + u.prompt_tokens, c + u.completion_tokens, t + u.total_tokens)
+            })
+    }
+
+    // --- Agent ------------------------------------------------------------
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.trim().to_string();
+        if text.is_empty() || self.is_running() {
+            return;
+        }
+
+        match get_system_prompt() {
+            Ok(prompt) => self.session.history.set_system_prompt(prompt),
+            Err(err) => {
+                self.session
+                    .history
+                    .add_message(Message::new_harness_message(format!(
+                        "Failed to build system prompt:\n\t{err:#}"
+                    )));
+                cx.notify();
+                return;
+            }
+        }
+
+        self.input.clear();
+        self.cursor = 0;
+        self.session
+            .history
+            .add_message(Message::new_user_message(text));
+        if let Err(err) = self.session.save() {
+            warn!("Failed to save session: {err:#}");
+        }
+        self.refresh_entries();
+        self.start_agent(cx);
+    }
+
+    fn start_agent(&mut self, cx: &mut Context<Self>) {
+        let (handle, mut rx) = AgentHandle::new();
+        self.run = Some(handle.cancel.clone());
+        self.partial.clear();
+        self.status = Status::Waiting;
+
+        let history = self.session.history.clone();
+        let session_id = self.session.get_extended_session_id();
+        self.rt.spawn(async move {
+            if let Err(err) = run_agent(history, &session_id, true, handle).await {
+                warn!("Agent run failed: {err:#}");
+            }
+        });
+
+        // The agent drops its handle (and so the sender) when it finishes,
+        // which ends this loop.
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = rx.recv().await {
+                if this.update(cx, |this, cx| this.on_event(event, cx)).is_err() {
+                    return;
+                }
+            }
+            this.update(cx, |this, cx| this.finish_run(cx)).ok();
+        })
+        .detach();
+
+        self.chat_scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    fn on_event(&mut self, event: AgentEvent, cx: &mut Context<Self>) {
         match event {
-            AgentEvent::PartialAssistantMessage(partial) => {
-                if self.streaming_started_at.is_none() {
-                    self.streaming_started_at = Some(Self::now_timestamp());
-                }
-                if let Some(reasoning) = partial.reasoning {
-                    self.streaming_reasoning.push_str(&reasoning);
-                }
-                if let Some(content) = partial.content {
-                    self.streaming_content.push_str(&content);
-                }
-            }
             AgentEvent::AssistantMessage(msg) => {
-                let timestamp = self
-                    .streaming_started_at
-                    .take()
-                    .unwrap_or_else(Self::now_timestamp);
-                self.streaming_reasoning.clear();
-                self.streaming_content.clear();
-
-                if let Some(tool_calls) = &msg.tool_calls {
-                    for tc in tool_calls {
-                        self.tool_call_names
-                            .insert(tc.id.clone(), tc.function.name.clone());
-                        self.pending_tool_names.push_back(tc.function.name.clone());
-                    }
-                }
-
-                self.items.push(ChatItem::Assistant { timestamp, msg });
+                self.partial.clear();
+                self.session.history.add_message(msg);
             }
-            AgentEvent::AssistantStatusUpdate(status) => {
-                self.status = status;
-            }
-            AgentEvent::PartialToolOutput { stdout, stderr } => {
-                let entry = self.ensure_open_tool_item();
-                if let Some(out) = stdout {
-                    entry.0.push_str(&out);
-                }
-                if let Some(err) = stderr {
-                    entry.1.push_str(&err);
+            AgentEvent::PartialAssistantMessage(partial) => {
+                if let Some(chunk) = partial.content {
+                    self.partial.push_str(&chunk);
                 }
             }
-            AgentEvent::ToolOutput { stdout, stderr } => {
-                let entry = self.ensure_open_tool_item();
-                *entry.0 = stdout;
-                *entry.1 = stderr;
-            }
-            AgentEvent::ToolResponseMessage(msg) => {
-                let popped_name = self.pending_tool_names.pop_front();
-                let resolved_name = msg
-                    .tool_call_id
-                    .as_ref()
-                    .and_then(|id| self.tool_call_names.get(id).cloned())
-                    .or(popped_name);
-
-                if let Some(ChatItem::Tool {
-                    tool_name,
-                    msg: existing_msg,
-                    ..
-                }) = self.items.last_mut()
-                    && existing_msg.is_none()
-                {
-                    if resolved_name.is_some() {
-                        *tool_name = resolved_name;
-                    }
-                    *existing_msg = Some(msg);
-                } else {
-                    self.items.push(ChatItem::Tool {
-                        timestamp: Self::now_timestamp(),
-                        tool_name: resolved_name,
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        msg: Some(msg),
-                    });
-                }
-            }
-            AgentEvent::HarnessMessage(text) => {
-                self.items.push(ChatItem::Harness {
-                    timestamp: Self::now_timestamp(),
-                    msg: Message::new_harness_message(text),
-                });
-            }
+            AgentEvent::AssistantStatusUpdate(status) => self.status = status,
+            AgentEvent::ToolResponseMessage(msg) => self.session.history.add_message(msg),
+            AgentEvent::HarnessMessage(text) => self
+                .session
+                .history
+                .add_message(Message::new_harness_message(text)),
             AgentEvent::HistoryUpdate(history) => {
-                self.history = history.clone();
                 self.session.history = history;
-                let _ = self.session.save();
+                if let Err(err) = self.session.save() {
+                    warn!("Failed to save session: {err:#}");
+                }
             }
-            AgentEvent::PermissionRequest(req) => {
-                self.pending_permission = Some(req);
+            AgentEvent::PermissionRequest(request) => {
+                self.pending_permission = Some(request);
+                self.status = Status::PermissionRequired;
             }
+            AgentEvent::PartialToolOutput { .. } | AgentEvent::ToolOutput { .. } => {}
         }
-
-        self.scroll_handle.scroll_to_bottom();
+        self.chat_scroll.scroll_to_bottom();
         cx.notify();
     }
 
-    fn ensure_open_tool_item(&mut self) -> (&mut String, &mut String) {
-        let needs_new = !matches!(
-            self.items.last(),
-            Some(ChatItem::Tool { msg: None, .. })
-        );
-        if needs_new {
-            let next_tool_name = self.pending_tool_names.front().cloned();
-            self.items.push(ChatItem::Tool {
-                timestamp: Self::now_timestamp(),
-                tool_name: next_tool_name,
-                stdout: String::new(),
-                stderr: String::new(),
-                msg: None,
-            });
+    fn finish_run(&mut self, cx: &mut Context<Self>) {
+        self.run = None;
+        self.pending_permission = None;
+        self.partial.clear();
+        self.status.clear();
+        self.refresh_entries();
+        cx.notify();
+    }
+
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        if let Some(token) = &self.run {
+            token.cancel();
         }
-        match self.items.last_mut() {
-            Some(ChatItem::Tool { stdout, stderr, .. }) => (stdout, stderr),
-            _ => unreachable!(),
+        cx.notify();
+    }
+
+    fn answer_permission(&mut self, allow: bool, cx: &mut Context<Self>) {
+        if let Some(request) = self.pending_permission.take() {
+            let _ = request.response.send(allow);
+            self.status = if allow {
+                Status::CallingTools
+            } else {
+                Status::PermissionDenied
+            };
+            cx.notify();
         }
     }
 
-    fn render_tool_call(id: SharedString, tc: &ToolCall) -> impl IntoElement {
-        let icon = ToolRegistry::tool_icon(&tc.function.name);
-        let summary = ToolRegistry::tool_short(&tc.function.name, &tc.function.arguments);
-        let tooltip_lines = vec![
-            format!("Tool: {}", tc.function.name),
-            format!("Type: {}", tc.type_field),
-            format!("Call ID: {}", tc.id),
-            format!("Summary: {summary}"),
-            format!("Arguments: {}", tc.function.arguments),
-        ];
+    // --- Input ------------------------------------------------------------
 
-        div()
-            .id(id)
-            .pl_3()
-            .border_l_2()
-            .border_color(rgb(COLOR_AGENT_BORDER))
-            .text_xs()
-            .font_semibold()
-            .text_color(rgb(COLOR_AGENT))
-            .tooltip(meta_tooltip(tooltip_lines))
-            .child(format!("{icon} {} — {summary}", tc.function.name))
+    fn prev_boundary(&self) -> Option<usize> {
+        self.input[..self.cursor]
+            .char_indices()
+            .next_back()
+            .map(|(i, _)| i)
     }
 
-    fn render_item(
-        &self,
-        ix: usize,
-        item: &ChatItem,
-        username: &str,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        match item {
-            ChatItem::User { timestamp, msg } => {
-                let text = msg.content.clone().unwrap_or_default();
-                let tooltip_lines =
-                    message_tooltip_lines(timestamp, msg, &[format!("User: {username}")]);
+    fn next_boundary(&self) -> Option<usize> {
+        self.input[self.cursor..]
+            .chars()
+            .next()
+            .map(|c| self.cursor + c.len_utf8())
+    }
 
-                div()
-                    .id(("chat-item", ix))
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .gap_2()
-                    .text_sm()
-                    .tooltip(meta_tooltip(tooltip_lines))
-                    .child(
-                        div()
-                            .font_semibold()
-                            .text_color(rgb(COLOR_USER))
-                            .child(format!("❯ {username}")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_color(cx.theme().foreground)
-                            .child(text),
-                    )
+    fn insert(&mut self, text: &str) {
+        self.input.insert_str(self.cursor, text);
+        self.cursor += text.len();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        let modifiers = &key.modifiers;
+
+        match key.key.as_str() {
+            "enter" => {
+                self.send(cx);
+                return;
             }
-
-            ChatItem::Assistant { timestamp, msg } => {
-                let tooltip_lines = message_tooltip_lines(timestamp, msg, &[]);
-
-                let mut block = div()
-                    .id(("chat-item", ix))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_sm()
-                    .tooltip(meta_tooltip(tooltip_lines))
-                    .child(
-                        div()
-                            .font_semibold()
-                            .text_color(rgb(COLOR_AGENT))
-                            .child("✦ Mia"),
-                    );
-
-                if let Some(reasoning) = &msg.reasoning
-                    && !reasoning.trim().is_empty()
-                {
-                    block = block.child(
-                        div()
-                            .pl_3()
-                            .border_l_2()
-                            .border_color(rgb(COLOR_AGENT_BORDER))
-                            .flex()
-                            .flex_col()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(
-                                div()
-                                    .font_semibold()
-                                    .text_color(rgb(COLOR_THINKING))
-                                    .child("💭 reasoning"),
-                            )
-                            .child(reasoning.clone()),
-                    );
-                }
-
-                if let Some(content) = &msg.content
-                    && !content.trim().is_empty()
-                {
-                    block = block.child(
-                        div()
-                            .pl_3()
-                            .text_color(cx.theme().foreground)
-                            .child(content.clone()),
-                    );
-                }
-
-                if let Some(tool_calls) = &msg.tool_calls {
-                    for (tc_ix, tc) in tool_calls.iter().enumerate() {
-                        let tc_id = SharedString::from(format!("tc-{ix}-{tc_ix}"));
-                        block = block.child(Self::render_tool_call(tc_id, tc));
-                    }
-                }
-
-                block
+            "escape" => {
+                self.stop(cx);
+                return;
             }
-
-            ChatItem::Tool {
-                timestamp,
-                tool_name,
-                stdout,
-                stderr,
-                msg,
-            } => {
-                let mut extra = Vec::new();
-                if let Some(name) = tool_name {
-                    extra.push(format!("Tool: {name}"));
+            "backspace" => {
+                if let Some(prev) = self.prev_boundary() {
+                    self.input.replace_range(prev..self.cursor, "");
+                    self.cursor = prev;
                 }
-                if !stdout.is_empty() {
-                    extra.push(format!("Stdout: {} chars", stdout.chars().count()));
-                }
-                if !stderr.is_empty() {
-                    extra.push(format!("Stderr: {} chars", stderr.chars().count()));
-                }
-
-                let tooltip_lines = match msg {
-                    Some(m) => message_tooltip_lines(timestamp, m, &extra),
-                    None => {
-                        let mut lines = vec![
-                            format!("Time: {timestamp}"),
-                            "Status: Executing".to_string(),
-                        ];
-                        lines.extend(extra);
-                        lines
-                    }
-                };
-
-                let header_label = match tool_name {
-                    Some(name) => format!("{} {name}", ToolRegistry::tool_icon(name)),
-                    None => "🛠 tool".to_string(),
-                };
-
-                let mut block = div()
-                    .id(("chat-item", ix))
-                    .w_full()
-                    .pl_3()
-                    .border_l_2()
-                    .border_color(rgb(COLOR_TOOL))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_xs()
-                    .tooltip(meta_tooltip(tooltip_lines))
-                    .child(
-                        div()
-                            .font_semibold()
-                            .text_color(rgb(COLOR_TOOL))
-                            .child(header_label),
-                    );
-
-                if !stdout.is_empty() {
-                    block = block.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .font_semibold()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("▸ stdout"),
-                            )
-                            .child(
-                                div()
-                                    .text_color(cx.theme().foreground)
-                                    .child(stdout.clone()),
-                            ),
-                    );
-                }
-                if !stderr.is_empty() {
-                    block = block.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .font_semibold()
-                                    .text_color(rgb(COLOR_ERROR))
-                                    .child("✖ stderr"),
-                            )
-                            .child(
-                                div()
-                                    .text_color(rgb(COLOR_ERROR))
-                                    .child(stderr.clone()),
-                            ),
-                    );
-                }
-                if let Some(resp) = msg.as_ref().and_then(|m| m.content.as_ref())
-                    && !resp.is_empty()
-                {
-                    block = block.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .font_semibold()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("↩ result"),
-                            )
-                            .child(
-                                div()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(resp.clone()),
-                            ),
-                    );
-                }
-
-                block
             }
-
-            ChatItem::Harness { timestamp, msg } => {
-                let text = msg.content.clone().unwrap_or_default();
-                let tooltip_lines = message_tooltip_lines(timestamp, msg, &[]);
-
-                div()
-                    .id(("chat-item", ix))
-                    .w_full()
-                    .text_xs()
-                    .text_color(rgb(COLOR_HARNESS))
-                    .tooltip(meta_tooltip(tooltip_lines))
-                    .child(format!("⚡ {text}"))
+            "delete" => {
+                if let Some(next) = self.next_boundary() {
+                    self.input.replace_range(self.cursor..next, "");
+                }
+            }
+            "left" => {
+                if let Some(prev) = self.prev_boundary() {
+                    self.cursor = prev;
+                }
+            }
+            "right" => {
+                if let Some(next) = self.next_boundary() {
+                    self.cursor = next;
+                }
+            }
+            "home" => self.cursor = 0,
+            "end" => self.cursor = self.input.len(),
+            "v" if modifiers.control || modifiers.platform => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let flat = text.replace(['\r', '\n'], " ");
+                    self.insert(&flat);
+                }
+            }
+            _ => {
+                if modifiers.control || modifiers.platform {
+                    return;
+                }
+                match &key.key_char {
+                    Some(ch) if !ch.chars().any(char::is_control) => self.insert(ch),
+                    _ => return,
+                }
             }
         }
+        cx.notify();
     }
 }
 
-impl Render for ChatApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let cfg = AppConfig::config();
-        let username = cfg.tui.username.clone();
-        let provider_name = ProviderRegistry::current().name();
-        let provider_id = cfg.model.provider;
-        let model_name = cfg.model.name;
-        let reasoning_level = cfg.model.reasoning;
-        let (prompt_tokens, completion_tokens, total_tokens) = self.total_token_usage();
-        let (status_symbol, status_label, status_color) = self.status_indicator();
+// ---------------------------------------------------------------------------
+// Small element helpers
+// ---------------------------------------------------------------------------
 
-        let status_text = if self.is_cancelling {
-            "Stopping...".to_string()
-        } else {
-            self.status.to_string()
-        };
-        let has_streaming =
-            !self.streaming_reasoning.is_empty() || !self.streaming_content.is_empty();
+fn icon_button(id: &'static str, glyph: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(s(50.))
+        .rounded(s(10.))
+        .border_1()
+        .border_color(rgb(LINE))
+        .text_size(s(26.))
+        .cursor_pointer()
+        .hover(|st| st.bg(rgba(0xffffff22)))
+        .child(glyph)
+}
 
-        let mut chat_feed = div()
-            .id("chat-scroll")
-            .flex_1()
-            .w_full()
-            .track_scroll(&self.scroll_handle)
-            .overflow_y_scrollbar()
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .font_family("monospace")
-            .children(
-                self.items
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, item)| self.render_item(ix, item, &username, cx)),
-            );
+fn text_button(id: &'static str, label: &'static str, filled: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(s(22.))
+        .py(s(8.))
+        .rounded_full()
+        .text_size(s(15.))
+        .cursor_pointer()
+        .border_1()
+        .border_color(rgb(if filled { ACCENT } else { LINE }))
+        .when(filled, |d| d.bg(rgb(ACCENT)))
+        .hover(|st| st.opacity(0.8))
+        .child(label)
+}
 
-        if has_streaming {
-            let mut stream_block = div()
+fn user_bubble(text: String, first: bool) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .justify_end()
+        .when(!first, |d| d.mt(s(40.)))
+        .child(
+            div()
+                .max_w(relative(0.7))
+                .px(s(21.))
+                .py(s(14.))
+                .bg(rgb(BUBBLE_BG))
+                .rounded_tl(s(28.))
+                .rounded_bl(s(28.))
+                .rounded_br(s(28.))
+                .text_size(s(16.))
+                .child(text),
+        )
+}
+
+fn assistant_text(text: String) -> Div {
+    div().text_size(s(16.)).child(text)
+}
+
+fn tool_line(name: &str) -> Div {
+    div()
+        .text_size(s(16.))
+        .text_color(rgb(TOOL_BLUE))
+        .child(format!("[ {} {} ]", ToolRegistry::tool_icon(name), name))
+}
+
+fn status_view(status: Status) -> (String, u32) {
+    match status {
+        Status::Empty => ("Idle".to_string(), STATUS_IDLE),
+        Status::Waiting | Status::Thinking | Status::Typing | Status::GeneratingToolCalls => {
+            ("Generating".to_string(), STATUS_ACTIVE)
+        }
+        Status::PermissionRequired
+        | Status::PermissionDenied
+        | Status::WaitingOutRateLimit(..) => (status.to_string(), STATUS_WARN),
+        Status::CallingTools => (status.to_string(), STATUS_ACTIVE),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+impl MiaGui {
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected = self.session.id.clone();
+
+        let items = self.entries.iter().enumerate().map(|(i, entry)| {
+            let is_selected = entry.id == selected;
+            let id = entry.id.clone();
+            // Fall back to the session id when the title is empty or whitespace
+            let label = if entry.title.trim().is_empty() {
+                entry.id.clone()
+            } else {
+                entry.title.clone()
+            };
+        
+            div()
+                .id(("session", i))
                 .w_full()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .text_sm()
+                .px(s(16.))
+                .py(s(8.))
+                .rounded(s(12.))
+                .border_2()
+                .border_color(rgba(0x00000000))
+                .cursor_pointer()
+                .when(is_selected, |d| {
+                    d.bg(rgb(SELECTED_BG)).border_color(rgb(0xe0e0e0))
+                })
+                .when(!is_selected, |d| d.hover(|st| st.bg(rgba(0xffffff14))))
+                .on_click(cx.listener(move |this, _, _, cx| this.select_session(&id, cx)))
                 .child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .font_semibold()
-                        .text_color(rgb(COLOR_AGENT))
-                        .child("✦ Mia")
-                        .child(Spinner::new()),
-                );
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_size(s(26.))
+                        .text_color(rgb(0xffffff))
+                        .child(label),
+                )
+        });
 
-            if !self.streaming_reasoning.is_empty() {
-                stream_block = stream_block.child(
-                    div()
-                        .pl_3()
-                        .border_l_2()
-                        .border_color(rgb(COLOR_AGENT_BORDER))
-                        .flex()
-                        .flex_col()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(
-                            div()
-                                .font_semibold()
-                                .text_color(rgb(COLOR_THINKING))
-                                .child("💭 reasoning"),
-                        )
-                        .child(self.streaming_reasoning.clone()),
-                );
-            }
-            if !self.streaming_content.is_empty() {
-                stream_block = stream_block.child(
-                    div()
-                        .pl_3()
-                        .text_color(cx.theme().foreground)
-                        .child(self.streaming_content.clone()),
-                );
-            }
-            chat_feed = chat_feed.child(stream_block);
-        }
-
-        if let Some(req) = &self.pending_permission {
-            chat_feed = chat_feed.child(
-                div()
-                    .w_full()
-                    .p_2()
-                    .border_1()
-                    .border_color(rgb(COLOR_TOOL))
-                    .bg(cx.theme().secondary)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(rgb(COLOR_TOOL))
-                            .child(format!("⚠ Permission Required — {}", req.header)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().foreground)
-                            .child(req.content.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap_2()
-                            .child(
-                                Button::new("perm-allow")
-                                    .primary()
-                                    .label("✓ Allow")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.respond_permission(true, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("perm-deny")
-                                    .danger()
-                                    .label("✕ Deny")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.respond_permission(false, cx);
-                                    })),
-                            ),
-                    ),
-            );
-        }
-
-        if !status_text.is_empty() {
-            chat_feed = chat_feed.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(rgb(COLOR_HARNESS))
-                    .child(Spinner::new())
-                    .child(status_text),
-            );
-        }
-
-        let action_button = if self.is_running {
-            let stop_label = if self.is_cancelling {
-                "⏳ Stopping..."
-            } else {
-                "■ Stop"
-            };
-            Button::new("stop")
-                .danger()
-                .label(stop_label)
-                .on_click(cx.listener(|this, _, _, cx| this.stop_agent(cx)))
-        } else {
-            Button::new("send")
-                .primary()
-                .label("➤ Send")
-                .on_click(cx.listener(|this, _, window, cx| this.submit_prompt(window, cx)))
-        };
-
-        let input_bar = div()
-            .w_full()
-            .px_3()
-            .pt_2()
-            .pb_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
+        div()
+            .w(s(476.))
+            .h_full()
+            .flex_none()
             .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .child(div().flex_1().child(Input::new(&self.input)))
-            .child(action_button);
-
-        let status_indicator_el = if self.is_running {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1p5()
-                .font_semibold()
-                .text_color(status_color)
-                .child(Spinner::new())
-                .child(status_label)
-        } else {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1p5()
-                .font_semibold()
-                .text_color(status_color)
-                .child(status_symbol)
-                .child(status_label)
-        };
-
-        let status_bar = div()
-            .w_full()
-            .px_3()
-            .py_1()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().secondary)
-            .font_family("monospace")
-            .text_xs()
-            .text_color(cx.theme().muted_foreground)
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_3()
+            .flex_col()
+            .gap(s(40.))
+            .px(s(38.))
+            .pt(s(20.))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(rgb(SIDEBAR_TOP), 0.),
+                linear_color_stop(rgb(SIDEBAR_BOTTOM), 1.),
+            ))
+            .border_r_1()
+            .border_color(rgb(SIDEBAR_LINE))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_3()
-                    .child(status_indicator_el)
-                    .child(format!(
-                        "| ⇅ {prompt_tokens} in / {completion_tokens} out ({total_tokens} total)"
-                    )),
+                    .justify_between()
+                    .pl(s(16.))
+                    .child(
+                        div()
+                            .text_size(s(56.))
+                            .font_weight(FontWeight::BLACK)
+                            .child("MIA"),
+                    )
+                    .child(icon_button("collapse-sidebar", "«").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.sidebar_open = false;
+                            cx.notify();
+                        },
+                    ))),
             )
-            .child(format!(
-                "☁ {provider_name} ({provider_id}) | 🧠 {model_name} | ⚡ {reasoning_level}"
-            ));
+            .child(
+                div()
+                    .id("new-chat")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(s(24.))
+                    .px(s(16.))
+                    .text_size(s(34.))
+                    .cursor_pointer()
+                    .hover(|st| st.opacity(0.8))
+                    .on_click(cx.listener(|this, _, _, cx| this.new_chat(cx)))
+                    .child("💬")
+                    .child("New Chat"),
+            )
+            .child(
+                div()
+                    .id("session-list")
+                    .flex()
+                    .flex_col()
+                    .gap(s(10.))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(items),
+            )
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = display_title(&self.session.id, &self.session.title);
 
         div()
+            .w_full()
+            .h(s(88.))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(s(32.))
+            .px(s(28.))
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .when(!self.sidebar_open, |d| {
+                d.child(icon_button("open-sidebar", "☰").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.sidebar_open = true;
+                        cx.notify();
+                    },
+                )))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(s(34.))
+                    .truncate()
+                    .child(title),
+            )
+    }
+
+    fn render_chat(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut column = div()
+            .w_full()
+            .max_w(s(CONTENT_MAX_WIDTH))
+            .mx_auto()
+            .px(s(24.))
+            .pt(s(90.))
+            .pb(s(24.))
             .flex()
             .flex_col()
-            .size_full()
-            .bg(cx.theme().background)
-            .child(chat_feed)
-            .child(input_bar)
-            .child(status_bar)
+            .gap(s(10.));
+
+        let mut first = true;
+        for message in &self.session.history.messages {
+            match message.role {
+                Role::User => {
+                    if let Some(content) = &message.content {
+                        column = column.child(user_bubble(content.clone(), first));
+                        first = false;
+                    }
+                }
+                Role::Assistant => {
+                    if let Some(content) = &message.content
+                        && !content.trim().is_empty()
+                    {
+                        column = column.child(assistant_text(content.clone()));
+                    }
+                    if let Some(calls) = &message.tool_calls {
+                        for call in calls {
+                            column = column.child(tool_line(&call.function.name));
+                        }
+                    }
+                    first = false;
+                }
+                Role::Harness => {
+                    if let Some(content) = &message.content {
+                        column = column.child(
+                            div()
+                                .text_size(s(14.))
+                                .text_color(rgb(MUTED))
+                                .child(content.clone()),
+                        );
+                    }
+                }
+                Role::System | Role::Tool => {}
+            }
+        }
+
+        if !self.partial.is_empty() {
+            column = column.child(assistant_text(self.partial.clone()));
+        }
+
+        if let Some(request) = &self.pending_permission {
+            column = column.child(
+                div()
+                    .mt(s(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(s(10.))
+                    .p(s(16.))
+                    .rounded(s(12.))
+                    .border_1()
+                    .border_color(rgb(STATUS_WARN))
+                    .child(
+                        div()
+                            .text_size(s(16.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(request.header.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("permission-content")
+                            .max_h(s(240.))
+                            .overflow_y_scroll()
+                            .font_family("monospace")
+                            .text_size(s(13.))
+                            .text_color(rgb(0xcccccc))
+                            .child(request.content.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(s(10.))
+                            .child(text_button("permission-allow", "Allow", true).on_click(
+                                cx.listener(|this, _, _, cx| this.answer_permission(true, cx)),
+                            ))
+                            .child(text_button("permission-deny", "Deny", false).on_click(
+                                cx.listener(|this, _, _, cx| this.answer_permission(false, cx)),
+                            )),
+                    ),
+            );
+        } else if self.is_running() && self.partial.is_empty() {
+            column = column.child(
+                div()
+                    .mt(s(14.))
+                    .text_size(s(34.))
+                    .text_color(rgb(TOOL_BLUE))
+                    .child(SPINNER[self.spinner_frame % SPINNER.len()]),
+            );
+        }
+
+        div()
+            .id("chat")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.chat_scroll)
+            .child(column)
+    }
+
+    fn render_footer(&self, focused: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let running = self.is_running();
+        let (status_text, status_color) = status_view(self.status);
+        let (prompt, completion, total) = self.token_totals();
+        let config = AppConfig::config();
+
+        let caret = || {
+            div()
+                .flex_none()
+                .w(px(1.5))
+                .h(s(24.))
+                .when(!focused, |d| d.opacity(0.))
+                .bg(rgb(LINE))
+        };
+
+        let input_body = if self.input.is_empty() {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(caret())
+                .child(
+                    div()
+                        .ml(s(4.))
+                        .italic()
+                        .text_color(rgb(MUTED))
+                        .child("Type something..."),
+                )
+        } else {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .child(self.input[..self.cursor].to_string()),
+                )
+                .child(caret())
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .child(self.input[self.cursor..].to_string()),
+                )
+        };
+
+        let pill = div()
+            .id("input")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_click(cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))
+            .w_full()
+            .h(s(56.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(s(12.))
+            .pl(s(12.))
+            .pr(s(4.))
+            .rounded_full()
+            .border_2()
+            .border_color(rgb(LINE))
+            .text_size(s(20.))
+            .child(
+                div()
+                    .flex_none()
+                    .w(s(40.))
+                    .text_size(s(40.))
+                    .text_color(rgb(LINE))
+                    .child("+"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(input_body),
+            )
+            .child(
+                div()
+                    .id("send")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(s(48.))
+                    .rounded_full()
+                    .bg(rgb(ACCENT))
+                    .text_size(s(22.))
+                    .cursor_pointer()
+                    .hover(|st| st.opacity(0.85))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.is_running() {
+                            this.stop(cx);
+                        } else {
+                            this.send(cx);
+                        }
+                    }))
+                    .child(if running { "■" } else { "➤" }),
+            );
+
+        let dropdown = |label: String| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(s(8.))
+                .cursor_pointer()
+                .child(label)
+                .child("⌄")
+        };
+
+        let status_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .px(s(28.))
+            .text_size(s(14.))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(s(10.))
+                    .text_color(rgb(status_color))
+                    .child(div().size(s(8.)).rounded_full().bg(rgb(status_color)))
+                    .child(status_text),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(s(24.))
+                    .child(format!("↑{prompt} ↓{completion} ↕{total}"))
+                    .child(dropdown(config.model.name))
+                    .child(dropdown(capitalize(&config.model.reasoning))),
+            );
+
+        div()
+            .w_full()
+            .max_w(s(CONTENT_MAX_WIDTH))
+            .mx_auto()
+            .flex_none()
+            .px(s(24.))
+            .pb(s(10.))
+            .flex()
+            .flex_col()
+            .gap(s(10.))
+            .child(pill)
+            .child(status_row)
     }
 }
 
-pub async fn run() -> Result<()> {
-    let rt_handle = TokioHandle::current();
+impl Render for MiaGui {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus.is_focused(window);
 
-    application()
-        .with_assets(assets::Assets)
-        .run(move |cx| {
-            init(cx);
-            Theme::change(ThemeMode::Dark, None, cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .bg(rgb(BG))
+            .text_color(rgb(0xffffff))
+            .font_family("Inter")
+            .when(self.sidebar_open, |d| d.child(self.render_sidebar(cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(self.render_header(cx))
+                    .child(self.render_chat(cx))
+                    .child(self.render_footer(focused, cx)),
+            )
+    }
+}
 
-            let rt = rt_handle.clone();
-            open_window(WindowOptions::default(), cx, move |window, cx| {
-                cx.new(|cx| ChatApp::new(rt, window, cx))
-            })
-            .expect("Failed to open window");
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+/// Run the GUI. Blocks until the window is closed.
+///
+/// `new` starts a fresh session instead of resuming the last GUI session.
+pub async fn run(new: bool) -> Result<()> {
+    // gpui owns the main thread; agent work is spawned onto the tokio runtime
+    // that is already running us.
+    let rt = Handle::current();
+
+    gpui_kit::application().run(move |cx: &mut App| {
+        // Must be called before using any gpui_kit features
+        gpui_kit::init(cx);
+
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Mia".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let _ = gpui_kit::open_window(options, cx, |window, cx| {
+            let view = cx.new(|cx| MiaGui::new(new, rt.clone(), cx));
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            view
         });
+
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        cx.activate(true);
+    });
 
     Ok(())
 }
