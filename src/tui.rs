@@ -319,6 +319,15 @@ impl AppState {
             }
         };
 
+        // For short messages
+        if msg.reasoning.is_none()
+            && let Some(content) = &msg.content
+            && content.len() < self.chat_width().saturating_sub(username.content.len() + 3)
+        {
+            output.push(Line::from(vec![username, " ⯈ ".into(), content.clone().into()]));
+            return output
+        }
+
         output.push(Line::from(vec![username, " ▼".into()]));
 
         if let Some(reasoning) = msg.reasoning.clone()
@@ -350,7 +359,7 @@ impl AppState {
                 let args = tool_call.function.arguments;
                 let icon = ToolRegistry::tool_icon(&name);
                 let short = ToolRegistry::tool_short(&name, &args);
-                output.push(Line::from(format!("[ {icon} {name}: {short}]")).blue());
+                output.push(Line::from(format!("[ {icon} {name}: {short} ]")).blue());
             }
         }
 
@@ -444,8 +453,7 @@ impl AppState {
                     if status.is_empty() {
                         self.input.set_placeholder_text(PLACEHOLDER);
                     } else {
-                        self.input
-                            .set_placeholder_text(PLACEHOLDER_BUSY)
+                        self.input.set_placeholder_text(PLACEHOLDER_BUSY)
                     }
                 }
                 AgentEvent::HarnessMessage(content) => {
