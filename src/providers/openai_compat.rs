@@ -125,7 +125,7 @@ pub async fn chat_completion(
             continue;
         };
 
-        // TODO: Is this correct
+        // QUES: Is this correct
         // grab the usage if it exists
         if chunk_json["usage"].is_object()
             && let Ok(u) = serde_json::from_value::<TokenUsage>(chunk_json["usage"].clone())

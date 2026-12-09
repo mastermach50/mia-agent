@@ -187,8 +187,8 @@ impl History {
     /// Get a clean messages vec from the history, will stuff like harness messages removed.
     /// Providers send this, never the raw messages vec from history.
     ///
-    /// TODO: Should more stuff be cleaned from the messages?
-    /// TODO: Is this the right approach when the messages are very big
+    /// QUES: Should more stuff be cleaned from the messages?
+    /// QUES: Is this the right approach when the messages are very big
     pub fn clean_messages(&self) -> Vec<Message> {
         self.messages
             .iter()
