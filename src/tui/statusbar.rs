@@ -1,5 +1,7 @@
 use ratatui::{
-    style::Stylize, text::{Line, Span}, widgets::{Block, BorderType, Borders},
+    style::Stylize,
+    text::{Line, Span},
+    widgets::{Block, BorderType, Borders},
 };
 
 use crate::{config::AppConfig, tui::AppState};
@@ -32,7 +34,7 @@ pub fn create_statusbar(state: &AppState) -> Block<'static> {
         let context_perc_stylized = if state.context != 0 {
             let context_percent: f32 = state.total_tokens as f32 / state.context as f32;
             let context_perc_str = format!("[{:.3}%]", context_percent);
-            
+
             if context_percent < 75.0 {
                 context_perc_str.blue()
             } else if (75.0..90.0).contains(&context_percent) {

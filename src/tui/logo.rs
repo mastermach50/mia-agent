@@ -1,4 +1,3 @@
-use anyhow::Result;
 use ratatui::{
     style::Stylize,
     text::{Line, Span},
