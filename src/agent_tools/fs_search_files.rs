@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::agent_tools::common::expand_tilde;
 use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::providers::Message;
 
 #[derive(Debug)]
 pub struct FSSearchFiles;
@@ -137,8 +138,9 @@ impl Tool for FSSearchFiles {
             return err(String::from_utf8_lossy(&output.stderr).trim().to_string());
         }
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        handle.handle.tool_output(&stdout, "");
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        handle.handle.tool_output(&Message::new_text_message(&stdout));
+
 
         if files_only {
             let files = stdout

@@ -35,14 +35,8 @@ pub enum AgentEvent {
     HarnessMessage(String),
     HistoryUpdate(History),
     PermissionRequest(PermissionRequest),
-    PartialToolOutput {
-        stdout: Option<String>,
-        stderr: Option<String>,
-    },
-    ToolOutput {
-        stdout: String,
-        stderr: String,
-    },
+    PartialToolOutput(String),
+    ToolOutput(Message),
 }
 
 impl AgentHandle {
@@ -132,20 +126,17 @@ impl AgentHandle {
         rx.await.unwrap_or(false)
     }
 
-    pub fn partial_tool_output(&self, stdout: Option<String>, stderr: Option<String>) {
+    pub fn partial_tool_output(&self, output: String) {
         self.tx
-            .send(AgentEvent::PartialToolOutput { stdout, stderr })
+            .send(AgentEvent::PartialToolOutput(output))
             .unwrap();
 
         trace!("Partial tool output sent");
     }
 
-    pub fn tool_output(&self, stdout: impl ToString, stderr: impl ToString) {
-        let stdout = stdout.to_string();
-        let stderr = stderr.to_string();
-
+    pub fn tool_output(&self, msg: &Message) {
         self.tx
-            .send(AgentEvent::ToolOutput { stdout, stderr })
+            .send(AgentEvent::ToolOutput(msg.clone()))
             .unwrap();
 
         trace!("Tool output sent");

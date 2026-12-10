@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use crate::agent_tools::common::http_client;
 use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::providers::Message;
 
 #[derive(Debug)]
 pub struct WebSearch;
@@ -109,7 +110,7 @@ impl Tool for WebSearch {
             .filter_map(|r| r["url"].as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        ctx.handle.tool_output(&urls, "");
+        ctx.handle.tool_output(&Message::new_text_message(urls));
 
         ok(json!({
             "status": "success",

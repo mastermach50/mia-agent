@@ -88,7 +88,7 @@ impl Provider for OpenRouter {
 
         Ok(models)
     }
-    async fn model(&self, id: &'static str) -> Result<Option<Model>> {
+    async fn model(&self, id: &str) -> Result<Option<Model>> {
         let client = self.get_client();
 
         let response = client

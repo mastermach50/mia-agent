@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use crate::agent_tools::common::expand_tilde;
 use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::providers::Message;
 
 #[derive(Debug)]
 pub struct FSTree;
@@ -73,7 +74,7 @@ impl Tool for FSTree {
             Err(e) => return err(format!("Failed to read directory: {e}")),
         };
 
-        handle.handle.tool_output(&tree, "");
+        handle.handle.tool_output(&Message::new_text_message(&tree));
         ok(json!({
             "status": "success",
             "tree": tree,

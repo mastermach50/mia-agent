@@ -6,6 +6,8 @@
 - Double status bar
 - Markdown rendering
 - Config respecting message renderer
+- Build/Plan mode
+- Prompt history
 
 
 # Short Term

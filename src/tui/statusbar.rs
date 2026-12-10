@@ -1,7 +1,5 @@
 use ratatui::{
-    style::Stylize,
-    text::Line,
-    widgets::{Block, BorderType, Borders},
+    style::Stylize, text::{Line, Span}, widgets::{Block, BorderType, Borders},
 };
 
 use crate::{config::AppConfig, tui::AppState};
@@ -31,6 +29,21 @@ pub fn create_statusbar(state: &AppState) -> Block<'static> {
     }
 
     if state.completion_tokens > 0 && state.prompt_tokens > 0 {
+        let context_perc_stylized = if state.context != 0 {
+            let context_percent: f32 = state.total_tokens as f32 / state.context as f32;
+            let context_perc_str = format!("[{:.3}%]", context_percent);
+            
+            if context_percent < 75.0 {
+                context_perc_str.blue()
+            } else if context_percent >= 75.0 && context_percent < 90.0 {
+                context_perc_str.yellow()
+            } else {
+                context_perc_str.red()
+            }
+        } else {
+            Span::default()
+        };
+
         statusbar = statusbar.title(
             Line::from(vec![
                 "(".yellow(),
@@ -42,6 +55,7 @@ pub fn create_statusbar(state: &AppState) -> Block<'static> {
                 "|".yellow(),
                 "≈".green(),
                 state.total_tokens.to_string().blue(),
+                context_perc_stylized,
                 ")".yellow(),
             ])
             .right_aligned(),
@@ -51,7 +65,8 @@ pub fn create_statusbar(state: &AppState) -> Block<'static> {
     let provider = AppConfig::config().model.provider;
     let model = AppConfig::config().model.name;
     let reasoning = AppConfig::config().model.reasoning;
-    statusbar = statusbar.title(Line::from(format!("{provider}/{model}:{reasoning}").yellow()).right_aligned());
+    statusbar = statusbar
+        .title(Line::from(format!("{provider}/{model}:{reasoning}").yellow()).right_aligned());
 
     statusbar
 }

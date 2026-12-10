@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::agent_tools::common::expand_tilde;
 use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::providers::Message;
 
 #[derive(Debug)]
 pub struct FSListDir;
@@ -127,7 +128,7 @@ impl Tool for FSListDir {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        handle.handle.tool_output(&rendered, "");
+        handle.handle.tool_output(&Message::new_text_message(&rendered));
 
         ok(json!({
             "status": "success",

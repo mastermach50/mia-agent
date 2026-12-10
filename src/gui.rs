@@ -702,6 +702,16 @@ impl MiaGui {
                         );
                     }
                 }
+                Role::Text => {
+                    if let Some(content) = &message.content {
+                        column = column.child(
+                            div()
+                                .text_size(s(14.))
+                                .text_color(rgb(MUTED))
+                                .child(content.clone()),
+                        );
+                    }
+                }
                 Role::System | Role::Tool => {}
             }
         }

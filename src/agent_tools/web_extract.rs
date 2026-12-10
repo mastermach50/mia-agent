@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use crate::agent_tools::common::http_client;
 use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::providers::Message;
 
 #[derive(Debug)]
 pub struct WebExtract;
@@ -92,7 +93,7 @@ impl Tool for WebExtract {
                     text.push('\n');
                 }
             }
-            ctx.handle.tool_output(&text, "");
+            ctx.handle.tool_output(&Message::new_text_message(text));
         }
 
         ok(json!({

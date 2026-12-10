@@ -22,15 +22,23 @@ use textwrap::WordSplitter;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{
-    agent_loop::{AgentEvent, AgentHandle, PermissionRequest},
+    agent_loop::{AgentEvent, AgentHandle},
     agent_tools::ToolRegistry,
     config::AppConfig,
-    providers::{Message, Role, Status},
+    providers::{Message, ProviderRegistry, Role, Status},
     sessions::Session,
     system_prompt::tui_system_prompt,
-    tui::statusbar::{SPINNER_FRAMES, create_statusbar},
+    tui::{
+        logo::get_logo,
+        permission::{PermissionPopup, PopupAction},
+        splash_screen::draw_splash_screen,
+        statusbar::{SPINNER_FRAMES, create_statusbar},
+    },
 };
 
+mod logo;
+mod permission;
+mod splash_screen;
 mod statusbar;
 
 const PLACEHOLDER: &str = "Type something...";
@@ -38,32 +46,6 @@ const PLACEHOLDER_BUSY: &str = "Executing... Press Ctrl+C to cancel";
 
 pub async fn run(new_session: bool) -> Result<()> {
     let mut state = AppState::new();
-
-    if new_session {
-        state.session = Session::new("user", "tui", "tui");
-        state
-            .session
-            .history
-            .set_system_prompt(tui_system_prompt(None)?);
-        state.send_harness_message("New session creted")?;
-    } else {
-        match Session::load_last_session("user", "tui", "tui") {
-            Ok(session) => {
-                state.session = session;
-                state.re_render_messages();
-                state.send_harness_message("Loaded last session")?;
-            }
-            Err(_) => {
-                state.session = Session::new("user", "tui", "tui");
-                state
-                    .session
-                    .history
-                    .set_system_prompt(tui_system_prompt(None)?);
-                state.send_harness_message("No previous session found")?;
-                state.send_harness_message("New session created")?;
-            }
-        };
-    };
 
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture)
@@ -79,6 +61,51 @@ pub async fn run(new_session: bool) -> Result<()> {
         )
         .context("Failed to push keyboard enhancement flags")?;
     }
+
+    terminal.draw(|f| draw_splash_screen(f))?;
+
+    // Fetch context length from provider
+    match ProviderRegistry::current()
+        .model(&AppConfig::config().model.name)
+        .await
+    {
+        Ok(modelinfo) => {
+            if let Some(modelinfo) = modelinfo {
+                state.context = modelinfo.context;
+            } else {
+                state.context = 0;
+            }
+        }
+        Err(_) => state.context = 0,
+    };
+
+    if new_session {
+        state.session = Session::new("user", "tui", "tui");
+        state
+            .session
+            .history
+            .set_system_prompt(tui_system_prompt(None)?);
+        state.rendered_messages.push(get_logo(&state));
+        state.send_harness_message("New session creted")?;
+    } else {
+        match Session::load_last_session("user", "tui", "tui") {
+            Ok(session) => {
+                state.session = session;
+                state.re_render_messages()?;
+                state.send_harness_message("Loaded last session")?;
+            }
+            Err(_) => {
+                state.session = Session::new("user", "tui", "tui");
+                state
+                    .session
+                    .history
+                    .set_system_prompt(tui_system_prompt(None)?);
+                state.rendered_messages.push(get_logo(&state));
+                state.send_harness_message("No previous session found")?;
+                state.send_harness_message("New session created")?;
+            }
+        };
+    };
 
     while !state.exit {
         state.handle_agent_events()?;
@@ -117,18 +144,19 @@ struct AppState {
     term_size: (u16, u16),
 
     session: Session,
+    context: u64,
     agent_handle: AgentHandle,
     agent_event_rx: UnboundedReceiver<AgentEvent>,
 
     rendered_messages: Vec<Vec<Line<'static>>>,
     partial_message: Option<Message>,
     rendered_partial_message: Option<Vec<Line<'static>>>,
-    partial_tool_output: Option<String>,
+    partial_tool_output: Option<Message>,
     rendered_partial_tool_output: Option<Vec<Line<'static>>>,
     scroll_offset: usize,
     auto_scroll: bool,
 
-    permission_request: Option<PermissionRequest>,
+    permission_request: Option<PermissionPopup>,
 
     prompt_tokens: u64,
     completion_tokens: u64,
@@ -155,6 +183,7 @@ impl AppState {
             redraw: false,
             term_size,
             session: Session::default(),
+            context: 0,
             agent_handle,
             agent_event_rx,
             rendered_messages: Vec::new(),
@@ -171,7 +200,7 @@ impl AppState {
             status: Status::Empty,
             spinner_idx: 0,
             input,
-            yolo: true,
+            yolo: false,
         }
     }
 
@@ -226,11 +255,19 @@ impl AppState {
 
         // Input Area
         frame.render_widget(&self.input, input_area);
+
+        // Permission Popup
+        if let Some(popup) = &self.permission_request {
+            popup.draw(frame);
+        }
     }
 
     fn recalc(&mut self) {
         self.spinner_idx = (self.spinner_idx + 1) % SPINNER_FRAMES.len();
         self.recalculate_scroll_offset();
+        if let Some(popup) = &mut self.permission_request {
+            popup.update_layout(self.term_size);
+        }
     }
 
     fn input_height(&self) -> usize {
@@ -311,6 +348,12 @@ impl AppState {
             Role::Assistant => "Mia".cyan(),
             Role::Harness => "Harness".light_blue(),
             Role::User => AppConfig::config().tui.username.green().into(),
+            Role::Text => {
+                return split_by_width(&msg.content.clone().unwrap_or_default(), self.chat_width())
+                    .into_iter()
+                    .map(|s| Line::from(s))
+                    .collect();
+            }
             Role::System => {
                 return Vec::new();
             }
@@ -324,8 +367,12 @@ impl AppState {
             && let Some(content) = &msg.content
             && content.len() < self.chat_width().saturating_sub(username.content.len() + 3)
         {
-            output.push(Line::from(vec![username, " ⯈ ".into(), content.clone().into()]));
-            return output
+            output.push(Line::from(vec![
+                username,
+                " ⯈ ".into(),
+                content.clone().into(),
+            ]));
+            return output;
         }
 
         output.push(Line::from(vec![username, " ▼".into()]));
@@ -338,7 +385,7 @@ impl AppState {
             for chunk in chunks {
                 output.push(Line::from(vec![
                     "┃ ".magenta().into(),
-                    chunk.gray().italic(),
+                    chunk.dark_gray().italic(),
                 ]));
             }
         }
@@ -366,12 +413,24 @@ impl AppState {
         output
     }
 
-    fn re_render_messages(&mut self) {
+    fn re_render_messages(&mut self) -> Result<()> {
         self.rendered_messages.clear();
+        self.prompt_tokens = 0;
+        self.completion_tokens = 0;
+        self.total_tokens = 0;
 
+        self.rendered_messages.push(get_logo(&self));
         for message in &self.session.history.messages {
-            self.rendered_messages.push(self.render_message(message))
+            self.rendered_messages.push(self.render_message(message));
+
+            if let Some(usage) = &message.usage {
+                self.prompt_tokens = usage.prompt_tokens;
+                self.completion_tokens += usage.completion_tokens;
+                self.total_tokens = usage.total_tokens;
+            }
         }
+
+        Ok(())
     }
 
     fn content_height(&self) -> usize {
@@ -419,6 +478,26 @@ impl AppState {
             self.scroll_offset = max_scroll;
             self.auto_scroll = true;
         }
+    }
+
+    fn handle_permission_key(&mut self, key: event::KeyEvent) -> Result<()> {
+        let Some(popup) = &mut self.permission_request else {
+            return Ok(());
+        };
+
+        let allow = match popup.handle_key(key) {
+            PopupAction::Allow => true,
+            PopupAction::Deny => false,
+            PopupAction::CancelTurn => return self.cancel_turn(),
+            PopupAction::None => return Ok(()),
+        };
+
+        if let Some(popup) = self.permission_request.take() {
+            popup.respond(allow);
+            self.status = Status::CallingTools;
+        }
+
+        Ok(())
     }
 
     fn handle_agent_events(&mut self) -> Result<()> {
@@ -488,52 +567,38 @@ impl AppState {
                         self.rendered_partial_message = Some(self.render_message(m));
                     }
                 }
-                AgentEvent::PartialToolOutput { stdout, stderr } => {
-                    if self.partial_tool_output.is_none() {
-                        self.partial_tool_output = Some(String::new());
-                    }
+                AgentEvent::PartialToolOutput(par_str) => {
+                    let partial = self
+                        .partial_tool_output
+                        .get_or_insert(Message::new_text_message(String::new()));
 
-                    if let Some(stdout) = stdout {
-                        self.partial_tool_output.as_mut().unwrap().push_str(&stdout);
-                    }
+                    partial
+                        .content
+                        .get_or_insert(String::new())
+                        .push_str(&par_str);
 
-                    if let Some(stderr) = stderr {
-                        self.partial_tool_output.as_mut().unwrap().push_str(&stderr);
-                    }
-
-                    self.rendered_partial_tool_output = Some(Vec::new());
-                    let lines = split_by_width(
-                        &self.partial_tool_output.clone().unwrap(),
-                        self.chat_width(),
-                    );
-                    for line in lines {
-                        self.rendered_partial_tool_output
-                            .as_mut()
-                            .unwrap()
-                            .push(Line::from(line));
-                    }
+                    let rendered = self.render_message(&self.partial_tool_output.as_ref().unwrap());
+                    self.rendered_partial_tool_output = Some(rendered);
                 }
                 AgentEvent::PermissionRequest(request) => {
-                    if self.yolo {
-                        request.response.send(true).unwrap();
+                    // Dropping the request denies it
+                    if self.agent_handle.cancel.is_cancelled() {
                         continue;
                     }
 
-                    // TODO implement non yolo permission request handling
-                    self.permission_request = Some(request);
+                    if self.yolo {
+                        let _ = request.response.send(true);
+                        continue;
+                    }
+
+                    self.permission_request = Some(PermissionPopup::new(request));
                     self.status = Status::PermissionRequired;
                 }
-                AgentEvent::ToolOutput { stdout, stderr } => {
+                AgentEvent::ToolOutput(msg) => {
                     self.partial_tool_output = None;
                     self.rendered_partial_tool_output = None;
 
-                    let mut rendered = Vec::new();
-                    for line in split_by_width(&stdout, self.chat_width()) {
-                        rendered.push(Line::from(line));
-                    }
-                    for line in split_by_width(&stderr, self.chat_width()) {
-                        rendered.push(Line::from(line).red());
-                    }
+                    let rendered = self.render_message(&msg);
                     self.rendered_messages.push(rendered);
                 }
                 AgentEvent::ToolResponseMessage(msg) => {
@@ -550,6 +615,22 @@ impl AppState {
         let timeout = Duration::from_millis(16);
         if event::poll(timeout)? {
             match event::read()? {
+                Event::Key(key_event)
+                    if key_event.kind != KeyEventKind::Release
+                        && key_event.code != KeyCode::F(5)
+                        && self.permission_request.is_some() =>
+                {
+                    self.handle_permission_key(key_event)?;
+                }
+                Event::Mouse(mouse_event) if self.permission_request.is_some() => {
+                    if let Some(popup) = &mut self.permission_request {
+                        match mouse_event.kind {
+                            MouseEventKind::ScrollUp => popup.scroll_up(2),
+                            MouseEventKind::ScrollDown => popup.scroll_down(2),
+                            _ => {}
+                        }
+                    }
+                }
                 Event::Key(key_event) if key_event.kind != KeyEventKind::Release => {
                     let mut consumed = false;
                     match key_event.code {
@@ -579,6 +660,12 @@ impl AppState {
                             }
                             consumed = true;
                         }
+                        KeyCode::Char('y')
+                            if key_event.modifiers.contains(KeyModifiers::CONTROL) =>
+                        {
+                            self.yolo = !self.yolo;
+                            consumed = true;
+                        }
                         _ => {}
                     }
                     if !consumed {
@@ -604,7 +691,7 @@ impl AppState {
                 }
                 Event::Resize(width, height) => {
                     self.term_size = (width, height);
-                    self.re_render_messages();
+                    self.re_render_messages()?;
                 }
                 _ => {}
             }

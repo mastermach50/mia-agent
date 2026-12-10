@@ -8,6 +8,7 @@ use tokio::process::Command;
 
 use crate::agent_tools::common::{expand_tilde, run_command};
 use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::providers::Message;
 
 #[derive(Debug)]
 pub struct ExecShell;
@@ -112,9 +113,9 @@ impl Tool for ExecShell {
 
         // Stream live output to the TUI.
         let handle = ctx.handle.clone();
-        let partial: Option<Arc<dyn Fn(Option<String>, Option<String>) + Send + Sync>> =
-            Some(Arc::new(move |stdout, stderr| {
-                handle.partial_tool_output(stdout, stderr)
+        let partial: Option<Arc<dyn Fn(String) + Send + Sync>> =
+            Some(Arc::new(move |output| {
+                handle.partial_tool_output(output)
             }));
 
         let outcome = match run_command(
@@ -129,7 +130,7 @@ impl Tool for ExecShell {
             Err(e) => return err(format!("Failed to start command: {e}")),
         };
 
-        ctx.handle.tool_output(&outcome.stdout, &outcome.stderr);
+        ctx.handle.tool_output(&Message::new_text_message(&outcome.output));
 
         if outcome.cancelled {
             return err("Command cancelled");
@@ -138,8 +139,7 @@ impl Tool for ExecShell {
         ok(json!({
             "status": "success",
             "exit_code": outcome.exit_code,
-            "stdout": outcome.stdout,
-            "stderr": outcome.stderr,
+            "output": outcome.output,
             "timed_out": outcome.timed_out,
         }))
     }
