@@ -1,5 +1,4 @@
 # TUI
-- Integrate tool output into the history
 - Commands
 - Mouse selection
 - Permission Prompt
@@ -13,10 +12,6 @@
 # Short Term
 ## Tools
 - Read image tool
-- Truncation and offset in read_file and fs_write_file
-- Timeout in exec_shell and exec_python
-- New fs_edit_file tool
-- Max results and include hidden options in fs search type tools
 - Stateful shell
 
 ## Other

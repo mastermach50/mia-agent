@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::BufReader;
 use tabled::Tabled;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::config::AppConfig;
-use crate::providers::History;
+use crate::providers::{Completion, History, Message, ProviderRegistry, Role};
 
 const SESSION_VERSION: &str = "2";
 
@@ -117,6 +118,45 @@ impl Session {
         );
         extended_session_id.truncate(256);
         extended_session_id
+    }
+
+    pub async fn generate_title(history: &History, session_id: &str, callback: &dyn Fn(&str)) {
+        let first_user_message = history.messages.iter().find(|m| m.role == Role::User);
+
+        if let Some(first_user_message) = first_user_message
+            && let Some(first_prompt) = first_user_message.clone().content
+        {
+            let history = History {
+                messages: vec![
+                    Message::new(
+                        Role::System,
+                        "The user will send the first message in a chat history. Only respond with a suitable title for the chat and nothing else. No context, labelling etc",
+                    ),
+                    Message::new(Role::User, first_prompt),
+                ],
+            };
+
+            let result = ProviderRegistry::current()
+                .completion(
+                    &AppConfig::config().model.name,
+                    "none",
+                    &history,
+                    session_id,
+                    false,
+                    false,
+                    &CancellationToken::new(),
+                    &|_| {},
+                    &|_| {},
+                )
+                .await;
+
+            if let Ok(completion) = result
+                && let Completion::Completed(message) = completion
+                && let Some(content) = message.content
+            {
+                callback(&content);
+            };
+        };
     }
 }
 

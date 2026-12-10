@@ -8,8 +8,9 @@ use tokio::time::{interval, sleep};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_tools::{ToolContext, ToolRegistry, ToolStatus};
-use crate::providers::{Completion, History, Message, PartialMessage, ProviderRegistry, Status};
 use crate::config::AppConfig;
+use crate::providers::{Completion, History, Message, PartialMessage, ProviderRegistry, Status};
+use crate::sessions::Session;
 
 /// A handle to the agent's thread.
 ///
@@ -32,11 +33,11 @@ pub enum AgentEvent {
     PartialAssistantMessage(PartialMessage),
     AssistantStatusUpdate(Status),
     ToolResponseMessage(Message),
+    ToolOutput(Message),
+    PartialToolOutput(String),
     HarnessMessage(String),
     HistoryUpdate(History),
     PermissionRequest(PermissionRequest),
-    PartialToolOutput(String),
-    ToolOutput(Message),
 }
 
 impl AgentHandle {
@@ -51,12 +52,6 @@ impl AgentHandle {
         trace!("Agent handle created");
 
         (AgentHandle { tx, cancel }, rx)
-    }
-
-    pub fn reset_cancellation(&mut self) {
-        self.cancel = CancellationToken::new();
-
-        trace!("Agent cancellation token reset");
     }
 
     fn assistant_msg(&self, msg: &Message) {
@@ -127,17 +122,13 @@ impl AgentHandle {
     }
 
     pub fn partial_tool_output(&self, output: String) {
-        self.tx
-            .send(AgentEvent::PartialToolOutput(output))
-            .unwrap();
+        self.tx.send(AgentEvent::PartialToolOutput(output)).unwrap();
 
         trace!("Partial tool output sent");
     }
 
     pub fn tool_output(&self, msg: &Message) {
-        self.tx
-            .send(AgentEvent::ToolOutput(msg.clone()))
-            .unwrap();
+        self.tx.send(AgentEvent::ToolOutput(msg.clone())).unwrap();
 
         trace!("Tool output sent");
     }
@@ -156,7 +147,7 @@ pub async fn run_agent(
     // Make history mutable
     let mut history = history;
 
-    // QUES: Do i need this?
+    // Limit how many turns can happen per secon for better readablility
     let mut interval = interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -190,18 +181,19 @@ pub async fn run_agent(
         let mut assistant_msg_mut: Option<Message> = None;
         'retry_loop: for tries in 1..=MAX_TRIES {
             handle.assistant_status_update(Status::Waiting);
-            match ProviderRegistry::current().completion(
-                &AppConfig::config().model.name,
-                &AppConfig::config().model.reasoning,
-                &history,
-                session_id,
-                stream,
-                true,
-                &handle.cancel,
-                &|status: Status| handle.assistant_status_update(status),
-                &|msg: PartialMessage| handle.partial_assistant_msg(msg),
-            )
-            .await
+            match ProviderRegistry::current()
+                .completion(
+                    &AppConfig::config().model.name,
+                    &AppConfig::config().model.reasoning,
+                    &history,
+                    session_id,
+                    stream,
+                    true,
+                    &handle.cancel,
+                    &|status: Status| handle.assistant_status_update(status),
+                    &|msg: PartialMessage| handle.partial_assistant_msg(msg),
+                )
+                .await
             {
                 Ok(completion) => match completion {
                     Completion::Completed(msg) => {
@@ -210,7 +202,8 @@ pub async fn run_agent(
                     }
                     Completion::Cancelled => {
                         handle.harness_msg("Assistant turn cancelled.");
-                        history.add_message(Message::new_harness_message("Assistant turn cancelled."));
+                        history
+                            .add_message(Message::new_harness_message("Assistant turn cancelled."));
                         handle.assistant_status_update(Status::Empty);
                         break 'agent_iteration;
                     }
@@ -218,13 +211,13 @@ pub async fn run_agent(
                         let exp_delay = 5 * 2_u64.saturating_pow(tries);
                         let capped_delay = exp_delay.min(60);
                         let wait_time = rand::random_range(1..=capped_delay);
-                        let hmsg = format!(
-                            "Rate limited, retrying in {wait_time}s ({tries}/10)"
-                        );
+                        let hmsg = format!("Rate limited, retrying in {wait_time}s ({tries}/10)");
                         handle.harness_msg(&hmsg);
                         history.add_message(Message::new_harness_message(hmsg));
                         for to_wait in (1..=wait_time).rev() {
-                            handle.assistant_status_update(Status::WaitingOutRateLimit(to_wait, tries, MAX_TRIES));
+                            handle.assistant_status_update(Status::WaitingOutRateLimit(
+                                to_wait, tries, MAX_TRIES,
+                            ));
                             sleep(Duration::from_secs(1)).await;
                         }
                         continue 'retry_loop;
@@ -242,7 +235,9 @@ pub async fn run_agent(
 
         let Some(assistant_msg) = assistant_msg_mut else {
             handle.harness_msg("Exhausted all retries due to rate limits.");
-            history.add_message(Message::new_harness_message("Exhausted all retries due to rate limits."));
+            history.add_message(Message::new_harness_message(
+                "Exhausted all retries due to rate limits.",
+            ));
             handle.assistant_status_update(Status::Empty);
             break 'agent_iteration;
         };
@@ -293,8 +288,10 @@ pub async fn run_agent(
                     }
                     ToolStatus::Denied => warn!("Tool {tool_name} denied by user"),
                 }
-                let tc_response =
-                    Message::new_tool_call_response_message(tool_call.id.clone(), payload.to_string());
+                let tc_response = Message::new_tool_call_response_message(
+                    tool_call.id.clone(),
+                    payload.to_string(),
+                );
                 handle.tool_response_msg(&tc_response);
                 history.add_message(tc_response);
             }

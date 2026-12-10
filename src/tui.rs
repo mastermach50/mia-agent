@@ -313,7 +313,6 @@ impl AppState {
         self.auto_scroll = true;
 
         // Call the agent
-        self.agent_handle.reset_cancellation();
         let history = self.session.history.clone();
         let session_id = self.session.get_extended_session_id();
         let stream = AppConfig::config().tui.streaming;
@@ -526,22 +525,6 @@ impl AppState {
 
                     self.rendered_messages.push(self.render_message(&msg))
                 }
-                AgentEvent::AssistantStatusUpdate(status) => {
-                    self.status = status;
-
-                    if status.is_empty() {
-                        self.input.set_placeholder_text(PLACEHOLDER);
-                    } else {
-                        self.input.set_placeholder_text(PLACEHOLDER_BUSY)
-                    }
-                }
-                AgentEvent::HarnessMessage(content) => {
-                    self.send_harness_message(&content)?;
-                }
-                AgentEvent::HistoryUpdate(history) => {
-                    self.session.history = history;
-                    self.session.save()?;
-                }
                 AgentEvent::PartialAssistantMessage(par_msg) => {
                     let partial = self.partial_message.get_or_insert_with(|| Message {
                         role: par_msg.role.clone(),
@@ -567,6 +550,26 @@ impl AppState {
                         self.rendered_partial_message = Some(self.render_message(m));
                     }
                 }
+                AgentEvent::AssistantStatusUpdate(status) => {
+                    self.status = status;
+
+                    if status.is_empty() {
+                        self.input.set_placeholder_text(PLACEHOLDER);
+                    } else {
+                        self.input.set_placeholder_text(PLACEHOLDER_BUSY)
+                    }
+                }
+                AgentEvent::ToolResponseMessage(msg) => {
+                    self.session.history.add_message(msg);
+                    self.session.save()?;
+                }
+                AgentEvent::ToolOutput(msg) => {
+                    self.partial_tool_output = None;
+                    self.rendered_partial_tool_output = None;
+
+                    let rendered = self.render_message(&msg);
+                    self.rendered_messages.push(rendered);
+                }
                 AgentEvent::PartialToolOutput(par_str) => {
                     let partial = self
                         .partial_tool_output
@@ -579,6 +582,13 @@ impl AppState {
 
                     let rendered = self.render_message(&self.partial_tool_output.as_ref().unwrap());
                     self.rendered_partial_tool_output = Some(rendered);
+                }
+                AgentEvent::HarnessMessage(content) => {
+                    self.send_harness_message(&content)?;
+                }
+                AgentEvent::HistoryUpdate(history) => {
+                    self.session.history = history;
+                    self.session.save()?;
                 }
                 AgentEvent::PermissionRequest(request) => {
                     // Dropping the request denies it
@@ -593,17 +603,6 @@ impl AppState {
 
                     self.permission_request = Some(PermissionPopup::new(request));
                     self.status = Status::PermissionRequired;
-                }
-                AgentEvent::ToolOutput(msg) => {
-                    self.partial_tool_output = None;
-                    self.rendered_partial_tool_output = None;
-
-                    let rendered = self.render_message(&msg);
-                    self.rendered_messages.push(rendered);
-                }
-                AgentEvent::ToolResponseMessage(msg) => {
-                    self.session.history.add_message(msg);
-                    self.session.save()?;
                 }
             }
         }
