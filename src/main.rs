@@ -10,11 +10,11 @@ mod agent_loop;
 mod agent_tools;
 mod cli;
 mod config;
+mod gui;
 mod providers;
 mod sessions;
 mod system_prompt;
 mod tui;
-mod gui;
 
 use agent_tools::ToolRegistry;
 use cli::Cli;

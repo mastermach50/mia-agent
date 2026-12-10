@@ -35,7 +35,7 @@ pub fn create_statusbar(state: &AppState) -> Block<'static> {
             
             if context_percent < 75.0 {
                 context_perc_str.blue()
-            } else if context_percent >= 75.0 && context_percent < 90.0 {
+            } else if (75.0..90.0).contains(&context_percent) {
                 context_perc_str.yellow()
             } else {
                 context_perc_str.red()

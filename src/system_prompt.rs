@@ -31,7 +31,10 @@ pub fn get_system_prompt() -> Result<String> {
         .context("Failed to get current exe")?
         .into_string()
         .unwrap();
-    let config_folder = AppConfig::tree().mia_dir.into_string().expect("Failed to get config folder path");
+    let config_folder = AppConfig::tree()
+        .mia_dir
+        .into_string()
+        .expect("Failed to get config folder path");
     let model_name = AppConfig::config().model.name.clone();
     system_prompt.push_str(&indoc::formatdoc! {"
     # Agent Runtime Information
@@ -97,7 +100,7 @@ pub fn get_system_prompt() -> Result<String> {
         .join("\n");
     system_prompt.push_str(&indoc::formatdoc! {"
     # Long-Term Persistent Memory
-    You have active access to persistent memory files across sessions. 
+    You have active access to persistent memory files across sessions.
     - Use the `memory` tool to retain context on developer preferences, tech stack conventions, and recurring environment setups.
     - Keep memory concise and atomic. Delete invalidated facts immediately.
 
@@ -106,8 +109,8 @@ pub fn get_system_prompt() -> Result<String> {
 
     ## System Context ({system_memory_path})
     {system_memory}
-    ", 
-    user_memory_path = user_memory_file.to_string_lossy(), 
+    ",
+    user_memory_path = user_memory_file.to_string_lossy(),
     system_memory_path = system_memory_file.to_string_lossy()
     });
     system_prompt.push('\n');
@@ -126,11 +129,10 @@ pub fn get_system_prompt() -> Result<String> {
 
 pub fn tui_system_prompt(help_msg: Option<&str>) -> Result<String> {
     let mut system_prompt = get_system_prompt()?;
-    system_prompt.push_str( &indoc::formatdoc! {"
+    system_prompt.push_str(&indoc::formatdoc! {"
         # Terminal Interface Session
         Active TUI User: {}
-        ", AppConfig::config().tui.username}
-    );
+        ", AppConfig::config().tui.username});
     system_prompt.push('\n');
     if let Some(help_msg) = help_msg {
         system_prompt.push_str("User's available TUI commands:\n");

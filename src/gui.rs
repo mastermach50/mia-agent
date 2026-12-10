@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui_kit::gpui::{
-    App, Application, Bounds, Context, Div, FocusHandle, FontWeight, KeyDownEvent, Pixels,
-    ScrollHandle, Stateful, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, rgba, size,
+    App, Bounds, Context, Div, FocusHandle, FontWeight, KeyDownEvent, Pixels, ScrollHandle,
+    Stateful, TitlebarOptions, Window, WindowBounds, WindowOptions, div, linear_color_stop,
+    linear_gradient, prelude::*, px, relative, rgb, rgba, size,
 };
 use gpui_kit::{IntoElement, Render};
 use log::warn;
@@ -232,7 +232,11 @@ impl MiaGui {
             .iter()
             .filter_map(|m| m.usage.as_ref())
             .fold((0, 0, 0), |(p, c, t), u| {
-                (p + u.prompt_tokens, c + u.completion_tokens, t + u.total_tokens)
+                (
+                    p + u.prompt_tokens,
+                    c + u.completion_tokens,
+                    t + u.total_tokens,
+                )
             })
     }
 
@@ -287,7 +291,10 @@ impl MiaGui {
         // which ends this loop.
         cx.spawn(async move |this, cx| {
             while let Some(event) = rx.recv().await {
-                if this.update(cx, |this, cx| this.on_event(event, cx)).is_err() {
+                if this
+                    .update(cx, |this, cx| this.on_event(event, cx))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -510,9 +517,9 @@ fn status_view(status: Status) -> (String, u32) {
         Status::Waiting | Status::Thinking | Status::Typing | Status::GeneratingToolCalls => {
             ("Generating".to_string(), STATUS_ACTIVE)
         }
-        Status::PermissionRequired
-        | Status::PermissionDenied
-        | Status::WaitingOutRateLimit(..) => (status.to_string(), STATUS_WARN),
+        Status::PermissionRequired | Status::PermissionDenied | Status::WaitingOutRateLimit(..) => {
+            (status.to_string(), STATUS_WARN)
+        }
         Status::CallingTools => (status.to_string(), STATUS_ACTIVE),
     }
 }
@@ -534,7 +541,7 @@ impl MiaGui {
             } else {
                 entry.title.clone()
             };
-        
+
             div()
                 .id(("session", i))
                 .w_full()
@@ -641,12 +648,12 @@ impl MiaGui {
             .border_b_1()
             .border_color(rgb(LINE))
             .when(!self.sidebar_open, |d| {
-                d.child(icon_button("open-sidebar", "☰").on_click(cx.listener(
-                    |this, _, _, cx| {
+                d.child(
+                    icon_button("open-sidebar", "☰").on_click(cx.listener(|this, _, _, cx| {
                         this.sidebar_open = true;
                         cx.notify();
-                    },
-                )))
+                    })),
+                )
             })
             .child(
                 div()
@@ -796,18 +803,13 @@ impl MiaGui {
         };
 
         let input_body = if self.input.is_empty() {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .child(caret())
-                .child(
-                    div()
-                        .ml(s(4.))
-                        .italic()
-                        .text_color(rgb(MUTED))
-                        .child("Type something..."),
-                )
+            div().flex().flex_row().items_center().child(caret()).child(
+                div()
+                    .ml(s(4.))
+                    .italic()
+                    .text_color(rgb(MUTED))
+                    .child("Type something..."),
+            )
         } else {
             div()
                 .flex()
@@ -851,13 +853,7 @@ impl MiaGui {
                     .text_color(rgb(LINE))
                     .child("+"),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(input_body),
-            )
+            .child(div().flex_1().min_w_0().overflow_hidden().child(input_body))
             .child(
                 div()
                     .id("send")

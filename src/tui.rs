@@ -62,7 +62,7 @@ pub async fn run(new_session: bool) -> Result<()> {
         .context("Failed to push keyboard enhancement flags")?;
     }
 
-    terminal.draw(|f| draw_splash_screen(f))?;
+    terminal.draw(draw_splash_screen)?;
 
     // Fetch context length from provider
     match ProviderRegistry::current()
@@ -346,11 +346,11 @@ impl AppState {
         let username = match msg.role {
             Role::Assistant => "Mia".cyan(),
             Role::Harness => "Harness".light_blue(),
-            Role::User => AppConfig::config().tui.username.green().into(),
+            Role::User => AppConfig::config().tui.username.green(),
             Role::Text => {
                 return split_by_width(&msg.content.clone().unwrap_or_default(), self.chat_width())
                     .into_iter()
-                    .map(|s| Line::from(s))
+                    .map(Line::from)
                     .collect();
             }
             Role::System => {
@@ -382,10 +382,7 @@ impl AppState {
             let chunks = split_by_width(&reasoning, self.chat_width().saturating_sub(2));
 
             for chunk in chunks {
-                output.push(Line::from(vec![
-                    "┃ ".magenta().into(),
-                    chunk.dark_gray().italic(),
-                ]));
+                output.push(Line::from(vec!["┃ ".magenta(), chunk.dark_gray().italic()]));
             }
         }
 
@@ -418,7 +415,7 @@ impl AppState {
         self.completion_tokens = 0;
         self.total_tokens = 0;
 
-        self.rendered_messages.push(get_logo(&self));
+        self.rendered_messages.push(get_logo(self));
         for message in &self.session.history.messages {
             self.rendered_messages.push(self.render_message(message));
 
@@ -580,7 +577,7 @@ impl AppState {
                         .get_or_insert(String::new())
                         .push_str(&par_str);
 
-                    let rendered = self.render_message(&self.partial_tool_output.as_ref().unwrap());
+                    let rendered = self.render_message(self.partial_tool_output.as_ref().unwrap());
                     self.rendered_partial_tool_output = Some(rendered);
                 }
                 AgentEvent::HarnessMessage(content) => {

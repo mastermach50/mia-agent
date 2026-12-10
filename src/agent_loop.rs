@@ -10,7 +10,6 @@ use tokio_util::sync::CancellationToken;
 use crate::agent_tools::{ToolContext, ToolRegistry, ToolStatus};
 use crate::config::AppConfig;
 use crate::providers::{Completion, History, Message, PartialMessage, ProviderRegistry, Status};
-use crate::sessions::Session;
 
 /// A handle to the agent's thread.
 ///

@@ -277,6 +277,7 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     /// Get the details of a single model
     async fn model(&self, id: &str) -> Result<Option<Model>>;
     /// Get the chat completion.
+    #[allow(clippy::too_many_arguments)] // OOF
     async fn completion(
         &self,
         model: &str,

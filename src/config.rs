@@ -118,13 +118,13 @@ impl AppConfig {
         };
 
         for (k, v) in tree.iter() {
-            if let Some(path) = v.downcast_ref::<PathBuf>() {
-                if !path.exists() {
-                    if k.ends_with("dir") {
-                        fs::create_dir(path).unwrap();
-                    } else if k.ends_with("file") {
-                        fs::File::create(path).unwrap();
-                    }
+            if let Some(path) = v.downcast_ref::<PathBuf>()
+                && !path.exists()
+            {
+                if k.ends_with("dir") {
+                    fs::create_dir(path).unwrap();
+                } else if k.ends_with("file") {
+                    fs::File::create(path).unwrap();
                 }
             }
         }
