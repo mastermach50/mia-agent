@@ -103,7 +103,7 @@ impl Tool for ExecPython {
             Err(e) => return err(format!("Failed to start python: {e}")),
         };
 
-        ctx.handle.tool_output(&Message::new_text_message(&outcome.output));
+        ctx.handle.tool_output(&Message::new_tooloutput_message(&outcome.output));
 
         if outcome.cancelled {
             return err("Python execution cancelled");

@@ -128,7 +128,7 @@ impl Tool for FSListDir {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        handle.handle.tool_output(&Message::new_text_message(&rendered));
+        handle.handle.tool_output(&Message::new_tooloutput_message(&rendered));
 
         ok(json!({
             "status": "success",

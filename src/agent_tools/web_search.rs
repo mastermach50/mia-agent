@@ -110,7 +110,7 @@ impl Tool for WebSearch {
             .filter_map(|r| r["url"].as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        ctx.handle.tool_output(&Message::new_text_message(urls));
+        ctx.handle.tool_output(&Message::new_tooloutput_message(urls));
 
         ok(json!({
             "status": "success",

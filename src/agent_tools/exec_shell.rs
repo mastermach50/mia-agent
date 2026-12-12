@@ -130,7 +130,7 @@ impl Tool for ExecShell {
             Err(e) => return err(format!("Failed to start command: {e}")),
         };
 
-        ctx.handle.tool_output(&Message::new_text_message(&outcome.output));
+        ctx.handle.tool_output(&Message::new_tooloutput_message(&outcome.output));
 
         if outcome.cancelled {
             return err("Command cancelled");

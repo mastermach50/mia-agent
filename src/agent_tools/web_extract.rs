@@ -93,7 +93,7 @@ impl Tool for WebExtract {
                     text.push('\n');
                 }
             }
-            ctx.handle.tool_output(&Message::new_text_message(text));
+            ctx.handle.tool_output(&Message::new_tooloutput_message(text));
         }
 
         ok(json!({

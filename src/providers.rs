@@ -155,8 +155,8 @@ impl Message {
         }
     }
 
-    /// Create a TEXT message
-    pub fn new_text_message(content: impl Into<String>) -> Self {
+    /// Create a ToolOutput message
+    pub fn new_tooloutput_message(content: impl Into<String>) -> Self {
         Message {
             role: Role::ToolOutput,
             model: None,

@@ -74,7 +74,7 @@ impl Tool for FSTree {
             Err(e) => return err(format!("Failed to read directory: {e}")),
         };
 
-        handle.handle.tool_output(&Message::new_text_message(&tree));
+        handle.handle.tool_output(&Message::new_tooloutput_message(&tree));
         ok(json!({
             "status": "success",
             "tree": tree,

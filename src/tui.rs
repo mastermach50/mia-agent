@@ -615,7 +615,7 @@ impl AppState {
                 AgentEvent::PartialToolOutput(par_str) => {
                     let partial = self
                         .partial_tool_output
-                        .get_or_insert(Message::new_text_message(String::new()));
+                        .get_or_insert(Message::new_tooloutput_message(String::new()));
 
                     partial
                         .content

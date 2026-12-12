@@ -113,7 +113,7 @@ impl Tool for DocCreate {
             Err(e) => return err(format!("Failed to run document command: {e}")),
         };
 
-        handle.handle.tool_output(&Message::new_text_message(&outcome.output));
+        handle.handle.tool_output(&Message::new_tooloutput_message(&outcome.output));
 
         if outcome.exit_code == 0 {
             ok(json!({

@@ -118,7 +118,7 @@ impl Tool for FSSearchDirs {
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-        handle.handle.tool_output(&Message::new_text_message(&stdout));
+        handle.handle.tool_output(&Message::new_tooloutput_message(&stdout));
 
         let matches = stdout
             .lines()
