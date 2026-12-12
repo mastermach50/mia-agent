@@ -39,7 +39,6 @@
           fenixComplete.rust-analyzer
           lldb
           pkg-config
-          # cmake
         ];
 
         buildInputs = with pkgs; [
