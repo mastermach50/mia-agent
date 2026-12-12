@@ -193,7 +193,7 @@ impl MiaGui {
                 0,
                 SessionEntry {
                     id: self.session.id.clone(),
-                    title: display_title(&self.session.id, &self.session.title),
+                    title: display_title(&self.session.id, &self.session.title.clone().unwrap_or_default()),
                 },
             );
         }
@@ -328,6 +328,9 @@ impl MiaGui {
                 if let Err(err) = self.session.save() {
                     warn!("Failed to save session: {err:#}");
                 }
+            }
+            AgentEvent::TitleUpdate(title) => {
+                self.session.title = Some(title);
             }
             AgentEvent::PermissionRequest(request) => {
                 self.pending_permission = Some(request);
@@ -634,7 +637,7 @@ impl MiaGui {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = display_title(&self.session.id, &self.session.title);
+        let title = display_title(&self.session.id, &self.session.title.clone().unwrap_or_default());
 
         div()
             .w_full()
@@ -709,7 +712,7 @@ impl MiaGui {
                         );
                     }
                 }
-                Role::Text => {
+                Role::ToolOutput => {
                     if let Some(content) = &message.content {
                         column = column.child(
                             div()

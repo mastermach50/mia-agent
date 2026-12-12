@@ -1,7 +1,7 @@
 # TUI
 - Commands
 - Mouse selection
-- Permission Prompt
+- Improve Permission Prompt
 - Double status bar
 - Markdown rendering
 - Config respecting message renderer

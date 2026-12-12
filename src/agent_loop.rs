@@ -36,6 +36,7 @@ pub enum AgentEvent {
     PartialToolOutput(String),
     HarnessMessage(String),
     HistoryUpdate(History),
+    TitleUpdate(String),
     PermissionRequest(PermissionRequest),
 }
 

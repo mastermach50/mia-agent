@@ -19,7 +19,7 @@ use ratatui::{
 };
 use ratatui_textarea::{TextArea, WrapMode};
 use textwrap::WordSplitter;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
     agent_loop::{AgentEvent, AgentHandle},
@@ -147,6 +147,8 @@ struct AppState {
     context: u64,
     agent_handle: AgentHandle,
     agent_event_rx: UnboundedReceiver<AgentEvent>,
+    bg_event_tx: UnboundedSender<AgentEvent>,
+    bg_event_rx: UnboundedReceiver<AgentEvent>,
 
     rendered_messages: Vec<Vec<Line<'static>>>,
     partial_message: Option<Message>,
@@ -172,6 +174,7 @@ struct AppState {
 impl AppState {
     fn new() -> Self {
         let (agent_handle, agent_event_rx) = AgentHandle::new();
+        let (bg_event_tx, bg_event_rx) = mpsc::unbounded_channel();
         let term_size = crossterm::terminal::size().expect("Failed to get terminal size");
 
         let mut input = TextArea::default();
@@ -186,6 +189,8 @@ impl AppState {
             context: 0,
             agent_handle,
             agent_event_rx,
+            bg_event_tx,
+            bg_event_rx,
             rendered_messages: Vec::new(),
             partial_message: None,
             rendered_partial_message: None,
@@ -304,10 +309,15 @@ impl AppState {
         self.input.clear();
 
         // Add the message to history and also render it
-        let message = Message::new(Role::User, content);
+        let message = Message::new_user_message(content);
         self.rendered_messages.push(self.render_message(&message));
         self.session.history.add_message(message);
         self.session.save()?;
+
+        // Generate title
+        if self.session.title.is_none() {
+            self.session.spawn_title_generation(self.bg_event_tx.clone());
+        }
 
         // Snap to the end of the chat
         self.auto_scroll = true;
@@ -317,7 +327,7 @@ impl AppState {
         let session_id = self.session.get_extended_session_id();
         let stream = AppConfig::config().tui.streaming;
         let handle = self.agent_handle.clone();
-        let tx = handle.tx.clone(); // adjust to your AgentHandle's sender
+        let tx = handle.tx.clone();
         tokio::spawn(async move {
             if let Err(e) = crate::agent_loop::run_agent(history, &session_id, stream, handle).await
             {
@@ -347,7 +357,7 @@ impl AppState {
             Role::Assistant => "Mia".cyan(),
             Role::Harness => "Harness".light_blue(),
             Role::User => AppConfig::config().tui.username.green(),
-            Role::Text => {
+            Role::ToolOutput => {
                 return split_by_width(&msg.content.clone().unwrap_or_default(), self.chat_width())
                     .into_iter()
                     .map(Line::from)
@@ -497,7 +507,11 @@ impl AppState {
     }
 
     fn handle_agent_events(&mut self) -> Result<()> {
-        while let Ok(event) = self.agent_event_rx.try_recv() {
+        while let Ok(event) = self
+            .agent_event_rx
+            .try_recv()
+            .or_else(|_| self.bg_event_rx.try_recv())
+        {
             match event {
                 AgentEvent::AssistantMessage(msg) => {
                     // Add it to the history
@@ -587,6 +601,11 @@ impl AppState {
                     self.session.history = history;
                     self.session.save()?;
                 }
+                AgentEvent::TitleUpdate(title) => {
+                    execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;
+                    self.session.title = Some(title);
+                    self.session.save()?;
+                }
                 AgentEvent::PermissionRequest(request) => {
                     // Dropping the request denies it
                     if self.agent_handle.cancel.is_cancelled() {
@@ -646,6 +665,28 @@ impl AppState {
                             }
                             consumed = true;
                         }
+                        KeyCode::End => {
+                            self.scroll_offset = self.max_scroll();
+                            self.auto_scroll = true;
+                        }
+                        KeyCode::Home => {
+                            self.scroll_offset = 0;
+                            self.auto_scroll = false;
+                        }
+                        KeyCode::PageDown => {
+                            let max_scroll = self.max_scroll();
+                            let viewport_height = self.viewport_height();
+                            self.scroll_offset =
+                                (self.scroll_offset + viewport_height).min(max_scroll);
+                            if self.scroll_offset >= max_scroll {
+                                self.auto_scroll = true;
+                            }
+                        }
+                        KeyCode::PageUp => {
+                            self.auto_scroll = false;
+                            let viewport_height = self.viewport_height();
+                            self.scroll_offset = self.scroll_offset.saturating_sub(viewport_height)
+                        }
                         KeyCode::Char('c')
                             if key_event.modifiers.contains(KeyModifiers::CONTROL) =>
                         {
@@ -656,9 +697,7 @@ impl AppState {
                             }
                             consumed = true;
                         }
-                        KeyCode::Char('y')
-                            if key_event.modifiers.contains(KeyModifiers::CONTROL) =>
-                        {
+                        KeyCode::Char('y') if key_event.modifiers.contains(KeyModifiers::ALT) => {
                             self.yolo = !self.yolo;
                             consumed = true;
                         }

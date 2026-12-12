@@ -5,19 +5,21 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::BufReader;
 use tabled::Tabled;
+use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::agent_loop::AgentEvent;
 use crate::config::AppConfig;
 use crate::providers::{Completion, History, Message, ProviderRegistry, Role};
 
-const SESSION_VERSION: &str = "2";
+const SESSION_VERSION: &str = "3";
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Session {
     pub version: String,
     pub id: String,
-    pub title: String,
+    pub title: Option<String>,
     pub owner: String,
     pub platform: String,
     pub channel: String,
@@ -53,7 +55,7 @@ impl Session {
         let session = Session {
             version: SESSION_VERSION.to_string(),
             id: Uuid::now_v7().to_string(),
-            title: String::new(),
+            title: None,
             owner: owner.to_string(),
             platform: platform.to_string(),
             channel: channel.to_string(),
@@ -120,17 +122,33 @@ impl Session {
         extended_session_id
     }
 
-    pub async fn generate_title(history: &History, session_id: &str, callback: &dyn Fn(&str)) {
-        let first_user_message = history.messages.iter().find(|m| m.role == Role::User);
+    pub fn get_auxillary_session_id(&self) -> String {
+        "auxillary".to_owned() + &self.get_extended_session_id()
+    }
 
-        if let Some(first_user_message) = first_user_message
-            && let Some(first_prompt) = first_user_message.clone().content
-        {
+    pub fn spawn_title_generation(&self, tx: UnboundedSender<AgentEvent>) {
+        let Some(first_prompt) = self
+            .history
+            .messages
+            .iter()
+            .find(|m| m.role == Role::User)
+            .and_then(|m| m.content.clone())
+        else {
+            return;
+        };
+
+        // Owned copies, so the task doesn't borrow the session
+        let session_id = self.id.to_string();
+        let aux_id = self.get_auxillary_session_id();
+        // Also drops the config lock guard before any .await
+        let model = AppConfig::config().model.name.clone();
+
+        tokio::spawn(async move {
             let history = History {
                 messages: vec![
                     Message::new(
                         Role::System,
-                        "The user will send the first message in a chat history. Only respond with a suitable title for the chat and nothing else. No context, labelling etc",
+                        "Based on the given chat message, return an appropriate title for the chat. Only return the title and nothing else, no formatting labelling etc.",
                     ),
                     Message::new(Role::User, first_prompt),
                 ],
@@ -138,10 +156,10 @@ impl Session {
 
             let result = ProviderRegistry::current()
                 .completion(
-                    &AppConfig::config().model.name,
+                    &model,
                     "none",
                     &history,
-                    session_id,
+                    &aux_id,
                     false,
                     false,
                     &CancellationToken::new(),
@@ -150,16 +168,16 @@ impl Session {
                 )
                 .await;
 
-            if let Ok(completion) = result
-                && let Completion::Completed(message) = completion
-                && let Some(content) = message.content
+            if let Ok(Completion::Completed(message)) = result
+                && let Some(title) = message.content
             {
-                callback(&content);
-            };
-        };
+                tx.send(AgentEvent::TitleUpdate(title)).unwrap();
+            }
+        });
     }
 }
 
+// TODO rewrite
 pub fn list_sessions(keep_invalid: bool) -> Result<Vec<PartialSession>> {
     let sessions_dir = AppConfig::tree().sessions_dir.clone();
     let mut sessions = Vec::new();
