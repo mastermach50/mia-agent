@@ -8,7 +8,6 @@
 - Build/Plan mode
 - Prompt history
 
-
 # Short Term
 ## Tools
 - Read image tool
@@ -18,7 +17,6 @@
 - Optional Local/Custom endpoint api key
 - Cost estimation
 - Re implement single prompt command
-- Implement session title generation
 - Make session pruning
 - Context compression
 - Ultra light mode

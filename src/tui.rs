@@ -1,6 +1,6 @@
 use std::{borrow::Cow, time::Duration};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use crossterm::{
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -44,7 +44,13 @@ mod statusbar;
 const PLACEHOLDER: &str = "Type something...";
 const PLACEHOLDER_BUSY: &str = "Executing... Press Ctrl+C to cancel";
 
-pub async fn run(new_session: bool) -> Result<()> {
+pub enum StartType {
+    New,
+    Last,
+    Resume(String)
+}
+
+pub async fn run(start_type: StartType) -> Result<()> {
     let mut state = AppState::new();
 
     let mut terminal = ratatui::init();
@@ -79,33 +85,58 @@ pub async fn run(new_session: bool) -> Result<()> {
         Err(_) => state.context = 0,
     };
 
-    if new_session {
-        state.session = Session::new("user", "tui", "tui");
-        state
-            .session
-            .history
-            .set_system_prompt(tui_system_prompt(None)?);
-        state.rendered_messages.push(get_logo(&state));
-        state.send_harness_message("New session creted")?;
-    } else {
-        match Session::load_last_session("user", "tui", "tui") {
-            Ok(session) => {
-                state.session = session;
-                state.re_render_messages()?;
-                state.send_harness_message("Loaded last session")?;
+    match start_type {
+        StartType::New => {
+            state.session = Session::new("user", "tui", "tui");
+            state
+                .session
+                .history
+                .set_system_prompt(tui_system_prompt(None)?);
+            state.rendered_messages.push(get_logo(&state));
+            state.send_harness_message("New session creted")?;
+        }
+        StartType::Last => {
+            match Session::load_last_session("user", "tui", "tui") {
+                Ok(session) => {
+                    state.session = session;
+                    state.re_render_messages()?;
+                    if let Some(title) = &state.session.title {
+                        execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;
+                    }
+                    state.send_harness_message("Loaded last session")?;
+                }
+                Err(_) => {
+                    state.session = Session::new("user", "tui", "tui");
+                    state
+                        .session
+                        .history
+                        .set_system_prompt(tui_system_prompt(None)?);
+                    state.rendered_messages.push(get_logo(&state));
+                    state.send_harness_message("No previous session found")?;
+                    state.send_harness_message("New session created")?;
+                }
+            };
+        }
+        StartType::Resume(id) => {
+            match Session::load(&id) {
+                Ok(session) => {
+                    state.session = session;
+                    state.re_render_messages()?;
+                    if let Some(title) = &state.session.title {
+                        execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;
+                    }
+                    state.send_harness_message(&format!("Loaded session: {}", id))?;
+                }
+                Err(e) => {
+                    if !Session::exists(&id) {
+                        bail!("The given session id does not exist");
+                    } else {
+                        bail!(e);
+                    }
+                }
             }
-            Err(_) => {
-                state.session = Session::new("user", "tui", "tui");
-                state
-                    .session
-                    .history
-                    .set_system_prompt(tui_system_prompt(None)?);
-                state.rendered_messages.push(get_logo(&state));
-                state.send_harness_message("No previous session found")?;
-                state.send_harness_message("New session created")?;
-            }
-        };
-    };
+        }
+    }
 
     while !state.exit {
         state.handle_agent_events()?;

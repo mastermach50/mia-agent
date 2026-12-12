@@ -36,8 +36,11 @@ pub enum SubCommands {
     /// Run the interactive tui
     Tui {
         /// Start a new session
-        #[arg(short, long)]
+        #[arg(short, long, conflicts_with="resume")]
         new: bool,
+
+        #[arg(short, long)]
+        resume: Option<String>,
     },
 
     /// Run the gpui based GUI

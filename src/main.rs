@@ -1,6 +1,6 @@
 #![feature(file_buffered)]
 
-use anyhow::{Context, Ok, Result};
+use anyhow::{Context, Ok, Result, bail};
 use clap::Parser;
 use env_logger::Env;
 use tabled::{Table, settings::Style};
@@ -21,7 +21,10 @@ use cli::Cli;
 use config::AppConfig;
 use log::info;
 
-use crate::{providers::ProviderRegistry, sessions::list_sessions};
+use crate::{
+    providers::ProviderRegistry,
+    sessions::{Session, list_sessions},
+};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -58,9 +61,10 @@ async fn main() -> Result<()> {
                 let sessions = list_sessions(true)?;
                 if sessions.is_empty() {
                     println!("No sessions found.");
+                } else {
+                    let table = Table::builder(sessions);
+                    println!("{}", table.build().with(Style::rounded()));
                 }
-                let table = Table::builder(sessions);
-                println!("{}", table.build().with(Style::rounded()));
             }
             Some(cli::SessionSubCommands::Clear) => {
                 let clear = inquire::Confirm::new("Clear all sessions?")
@@ -101,9 +105,15 @@ async fn main() -> Result<()> {
                 );
             }
         }
-        Some(cli::SubCommands::Tui { new }) => {
+        Some(cli::SubCommands::Tui { new, resume }) => {
             info!("Starting TUI...");
-            tui::run(new).await?;
+            if new {
+                tui::run(tui::StartType::New).await?;
+            } else if let Some(id) = resume {
+                tui::run(tui::StartType::Resume(id)).await?;
+            } else {
+                tui::run(tui::StartType::Last).await?;
+            }
         }
         Some(cli::SubCommands::Gui { new }) => {
             info!("Starting GUI...");

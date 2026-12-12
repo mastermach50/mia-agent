@@ -126,6 +126,13 @@ impl Session {
         "auxillary".to_owned() + &self.get_extended_session_id()
     }
 
+    pub fn exists(id: &str) -> bool {
+        AppConfig::tree()
+            .sessions_dir
+            .join(id.to_owned() + ".json")
+            .exists()
+    }
+
     pub fn spawn_title_generation(&self, tx: UnboundedSender<AgentEvent>) {
         let Some(first_prompt) = self
             .history
@@ -137,10 +144,7 @@ impl Session {
             return;
         };
 
-        // Owned copies, so the task doesn't borrow the session
-        let session_id = self.id.to_string();
         let aux_id = self.get_auxillary_session_id();
-        // Also drops the config lock guard before any .await
         let model = AppConfig::config().model.name.clone();
 
         tokio::spawn(async move {
