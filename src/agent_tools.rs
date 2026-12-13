@@ -1,4 +1,7 @@
+// Modified by Mia (deepseek/deepseek-v4.1-flash-1017) — error payloads use
+// "reason", bg_proc registered, and the tool schemas follow src/docs/tools.md.
 use log::{trace, warn};
+
 use serde_json::{self, json};
 use std::{
     collections::HashMap,
@@ -8,6 +11,7 @@ use std::{
 use crate::agent_loop::AgentHandle;
 
 pub mod common;
+mod bg_proc;
 mod datetime;
 mod doc_convert;
 mod doc_create;
@@ -109,6 +113,7 @@ impl ToolRegistry {
         let mut registry = HashMap::new();
         Self::register(&mut registry, datetime::DateTime);
         Self::register(&mut registry, fs_read_file::FSReadFile);
+        Self::register(&mut registry, bg_proc::BgProc);
         Self::register(&mut registry, fs_write_file::FSWriteFile);
         Self::register(&mut registry, fs_search_files::FSSearchFiles);
         Self::register(&mut registry, fs_search_dirs::FSSearchDirs);
@@ -269,7 +274,7 @@ pub fn err(reason: impl Into<String>) -> (ToolStatus, serde_json::Value) {
     let reason = reason.into();
     (
         ToolStatus::Error(reason.clone()),
-        json!({ "status": "error", "message": reason }),
+        json!({ "status": "error", "reason": reason }),
     )
 }
 
@@ -277,6 +282,6 @@ pub fn err(reason: impl Into<String>) -> (ToolStatus, serde_json::Value) {
 pub fn denied() -> (ToolStatus, serde_json::Value) {
     (
         ToolStatus::Denied,
-        json!({ "status": "error", "message": "User declined" }),
+        json!({ "status": "error", "reason": "User declined" }),
     )
 }
