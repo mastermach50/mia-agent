@@ -51,9 +51,10 @@ impl Tool for ExecShell {
                 "description": indoc::indoc! {
                     "Execute a shell command (bash on Unix, PowerShell on Windows) and return
                     its output and exit code. Use for CLI tools, builds, package managers, and
-                    scripts. Optionally run inside a nix shell to access packages that are not
-                    installed. With background = true the tool returns immediately; manage the
-                    process with the bg_proc tool."
+                    scripts. Providing nix_shell_path or nix_shell_packages runs the command
+                    inside a nix shell to access packages that are not installed. With
+                    background = true the tool returns immediately; manage the process with
+                    the bg_proc tool."
                 },
                 "parameters": {
                     "type": "object",
@@ -61,9 +62,8 @@ impl Tool for ExecShell {
                         "command": { "type": "string", "description": "The command to run." },
                         "working_dir": { "type": "string", "description": "Working directory for the command (default: .)." },
                         "timeout_secs": { "type": "integer", "description": "Timeout in seconds (default: 30)." },
-                        "use_nix_shell": { "type": "boolean", "description": "Run inside a nix shell. Requires nix_shell_path or nix_shell_packages (default: false)." },
-                        "nix_shell_path": { "type": "string", "description": "Path to the nix shell/flake. Incompatible with nix_shell_packages." },
-                        "nix_shell_packages": { "type": "array", "items": { "type": "string" }, "description": "Nix packages to provide in a custom shell. Incompatible with nix_shell_path." },
+                        "nix_shell_path": { "type": "string", "description": "Path to the nix shell/flake. Providing it runs the command inside that shell. Incompatible with nix_shell_packages." },
+                        "nix_shell_packages": { "type": "array", "items": { "type": "string" }, "description": "Nix packages to provide in a custom shell. Providing it runs the command inside that shell. Incompatible with nix_shell_path." },
                         "tail": { "type": "integer", "description": "Only return the last n lines of the output." },
                         "background": { "type": "boolean", "description": "Run the command in the background (default: false)." },
                         "bg_proc_title": { "type": "string", "description": "Title for the background process. Required when background is true." }
@@ -77,21 +77,16 @@ impl Tool for ExecShell {
         PermissionClass::Execute
     }
     fn permission_prompt(&self, args: &Value) -> (String, String) {
-        let mut content = args["command"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        if args["use_nix_shell"].as_bool().unwrap_or(false) {
-            if let Some(packages) = args["nix_shell_packages"].as_array() {
-                let packages = packages
-                    .iter()
-                    .filter_map(|package| package.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                content.push_str(&format!("\n[nix packages: {packages}]"));
-            } else if let Some(path) = args["nix_shell_path"].as_str() {
-                content.push_str(&format!("\n[nix shell: {path}]"));
-            }
+        let mut content = args["command"].as_str().unwrap_or_default().to_string();
+        if let Some(packages) = args["nix_shell_packages"].as_array() {
+            let packages = packages
+                .iter()
+                .filter_map(|package| package.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            content.push_str(&format!("\n[nix packages: {packages}]"));
+        } else if let Some(path) = args["nix_shell_path"].as_str() {
+            content.push_str(&format!("\n[nix shell: {path}]"));
         }
         if args["background"].as_bool().unwrap_or(false) {
             content = format!(
@@ -124,7 +119,6 @@ impl Tool for ExecShell {
         let timeout_secs = args["timeout_secs"]
             .as_u64()
             .unwrap_or(DEFAULT_TIMEOUT_SECS);
-        let use_nix_shell = args["use_nix_shell"].as_bool().unwrap_or(false);
         let nix_shell_path = args["nix_shell_path"].as_str().map(expand_tilde);
         let nix_shell_packages = args["nix_shell_packages"]
             .as_array()
@@ -141,14 +135,10 @@ impl Tool for ExecShell {
         let background = args["background"].as_bool().unwrap_or(false);
         let tail = args["tail"].as_u64();
 
-        if use_nix_shell {
-            if nix_shell_path.is_some() && nix_shell_packages.is_some() {
-                return err("nix_shell_path and nix_shell_packages are incompatible");
-            }
-            if nix_shell_path.is_none() && nix_shell_packages.is_none() {
-                return err("use_nix_shell requires nix_shell_path or nix_shell_packages");
-            }
+        if nix_shell_path.is_some() && nix_shell_packages.is_some() {
+            return err("nix_shell_path and nix_shell_packages are incompatible");
         }
+        let use_nix_shell = nix_shell_path.is_some() || nix_shell_packages.is_some();
 
         #[cfg(unix)]
         let shell = {
@@ -334,27 +324,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nix_shell_requires_a_source() {
-        let (status, payload) = run(json!({
-            "command": "echo hi",
-            "use_nix_shell": true
-        }))
-        .await;
-        assert!(matches!(status, ToolStatus::Error(_)));
-        assert!(payload["reason"].as_str().unwrap().contains("requires"));
-    }
-
-    #[tokio::test]
     async fn nix_shell_sources_are_exclusive() {
         let (status, payload) = run(json!({
             "command": "echo hi",
-            "use_nix_shell": true,
             "nix_shell_path": ".",
             "nix_shell_packages": ["jq"]
         }))
         .await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("incompatible"));
+    }
+
+    #[test]
+    fn permission_prompt_shows_nix_params_without_a_flag() {
+        let (_, packages) = ExecShell.permission_prompt(&json!({
+            "command": "echo hi",
+            "nix_shell_packages": ["jq"]
+        }));
+        assert!(packages.contains("nix packages: jq"));
+
+        let (_, path) = ExecShell.permission_prompt(&json!({
+            "command": "echo hi",
+            "nix_shell_path": "./devshell"
+        }));
+        assert!(path.contains("nix shell: ./devshell"));
     }
 
     #[cfg(unix)]
@@ -369,7 +362,12 @@ mod tests {
         }))
         .await;
         assert!(matches!(status, ToolStatus::Error(_)));
-        assert!(payload["reason"].as_str().unwrap().contains("Failed to start"));
+        assert!(
+            payload["reason"]
+                .as_str()
+                .unwrap()
+                .contains("Failed to start")
+        );
     }
 
     #[cfg(unix)]
@@ -384,7 +382,12 @@ mod tests {
         }))
         .await;
         assert!(matches!(status, ToolStatus::Error(_)));
-        assert!(payload["reason"].as_str().unwrap().contains("bg_proc_title"));
+        assert!(
+            payload["reason"]
+                .as_str()
+                .unwrap()
+                .contains("bg_proc_title")
+        );
     }
 
     #[cfg(unix)]

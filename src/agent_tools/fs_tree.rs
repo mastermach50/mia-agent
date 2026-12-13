@@ -234,11 +234,7 @@ fn insert_node(node: &mut Node, parts: &[String], is_dir: bool) {
     let Some((first, rest)) = parts.split_first() else {
         return;
     };
-    let position = match node
-        .children
-        .iter()
-        .position(|child| &child.name == first)
-    {
+    let position = match node.children.iter().position(|child| &child.name == first) {
         Some(position) => position,
         None => {
             node.children.push(Node {
@@ -269,11 +265,7 @@ fn node_at<'a>(node: &'a mut Node, parts: &[String]) -> Option<&'a mut Node> {
 
 fn render_children(node: &Node, prefix: &str, max_depth: u64, depth: u64, lines: &mut Vec<String>) {
     let mut children = node.children.iter().collect::<Vec<_>>();
-    children.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    children.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
 
     for (index, child) in children.iter().enumerate() {
         let is_last = index + 1 == children.len();
@@ -285,10 +277,7 @@ fn render_children(node: &Node, prefix: &str, max_depth: u64, depth: u64, lines:
             if depth + 1 < max_depth && !child.children.is_empty() {
                 render_children(child, &child_prefix, max_depth, depth + 1, lines);
             } else if child.deeper > 0 {
-                lines.push(format!(
-                    "{child_prefix}… ({} more entries)",
-                    child.deeper
-                ));
+                lines.push(format!("{child_prefix}… ({} more entries)", child.deeper));
             }
         }
     }
@@ -365,8 +354,7 @@ mod tests {
         let (_, payload) = tree(dir.path(), json!({ "max_depth": 5 })).await;
         assert!(!payload["tree"].as_str().unwrap().contains(".hidden.txt"));
 
-        let (_, payload) =
-            tree(dir.path(), json!({ "max_depth": 5, "show_hidden": true })).await;
+        let (_, payload) = tree(dir.path(), json!({ "max_depth": 5, "show_hidden": true })).await;
         assert!(payload["tree"].as_str().unwrap().contains(".hidden.txt"));
     }
 
@@ -384,8 +372,7 @@ mod tests {
         let (_, payload) = tree(dir.path(), json!({ "max_depth": 5 })).await;
         assert!(!payload["tree"].as_str().unwrap().contains("ignored.txt"));
 
-        let (_, payload) =
-            tree(dir.path(), json!({ "max_depth": 5, "show_ignored": true })).await;
+        let (_, payload) = tree(dir.path(), json!({ "max_depth": 5, "show_ignored": true })).await;
         assert!(payload["tree"].as_str().unwrap().contains("ignored.txt"));
     }
 
@@ -396,6 +383,11 @@ mod tests {
         std::fs::write(&file, "").unwrap();
         let (status, payload) = tree(&file, json!({})).await;
         assert!(matches!(status, ToolStatus::Error(_)));
-        assert!(payload["reason"].as_str().unwrap().contains("not a directory"));
+        assert!(
+            payload["reason"]
+                .as_str()
+                .unwrap()
+                .contains("not a directory")
+        );
     }
 }

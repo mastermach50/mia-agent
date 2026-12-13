@@ -109,9 +109,7 @@ impl Tool for FSReadFile {
                     match extract_with_xberg(&file_path).await {
                         Ok(text) => (text, true),
                         Err(_) => {
-                            return err(
-                                "File is not valid UTF-8 text and could not be converted",
-                            );
+                            return err("File is not valid UTF-8 text and could not be converted");
                         }
                     }
                 }
@@ -227,12 +225,7 @@ mod tests {
 
         let (status, payload) = read(&path, json!({})).await;
         assert!(matches!(status, ToolStatus::Error(_)));
-        assert!(
-            payload["reason"]
-                .as_str()
-                .unwrap()
-                .contains("UTF-8")
-        );
+        assert!(payload["reason"].as_str().unwrap().contains("UTF-8"));
     }
 
     #[tokio::test]

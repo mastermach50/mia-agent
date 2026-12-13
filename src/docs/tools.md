@@ -137,15 +137,14 @@ if bg:
 
 ## exec_shell
 ### Description
-Execute a shell command (bash on linux, powershell on windows) to get the output and exit code. Use this to run cli tools. Optionally supports running in a nix shell to access external packages or development tools. Use a nix shell if tools that are not installed are required. If a command is run in the background then the tool immediately returns. The background tasks can be managed using the bg_proc tool.
+Execute a shell command (bash on linux, powershell on windows) to get the output and exit code. Use this to run cli tools. Providing nix_shell_path or nix_shell_packages runs the command inside a nix shell to access external packages or development tools. Use a nix shell if tools that are not installed are required. If a command is run in the background then the tool immediately returns. The background tasks can be managed using the bg_proc tool.
 
 ### Parameters
 - command: The command to run.
 - working_dir (optional): The working directory for the command (default: .).
 - timeout_secs (optional): Timeout in seconds. (default:30)
-- use_nix_shell (optional): Whether to run in a nix shell. Must specify either nix_shell_path or nix_shell_packages (default: false)
-- nix_shell_path (optional): Path to the nix shell. Incompatible with nix_shell_packages.
-- nix_shell_packages (optional): Array of nix packages to create a custom nix shell to run in. Incompatible with nix_shell_path.
+- nix_shell_path (optional): Path to the nix shell/flake. Providing it runs the command inside that shell. Incompatible with nix_shell_packages.
+- nix_shell_packages (optional): Array of nix packages to create a custom nix shell to run in. Providing it runs the command inside that shell. Incompatible with nix_shell_path.
 - tail (optional): Only return the last n lines of the output.
 - background (optional): Whether to run the command in the background. (default: false)
 - bg_proc_title (optional): The title to give the background process. Required if background is true.

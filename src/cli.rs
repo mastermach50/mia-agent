@@ -36,7 +36,7 @@ pub enum SubCommands {
     /// Run the interactive tui
     Tui {
         /// Start a new session
-        #[arg(short, long, conflicts_with="resume")]
+        #[arg(short, long, conflicts_with = "resume")]
         new: bool,
 
         #[arg(short, long)]

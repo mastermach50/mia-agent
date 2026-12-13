@@ -179,8 +179,15 @@ mod tests {
     async fn invalid_operation_is_an_error() {
         let (handle, _rx) = AgentHandle::new();
         let ctx = context(&handle);
-        let (status, payload) = BgProc.execute(&ctx, json!({ "operation": "explode" })).await;
+        let (status, payload) = BgProc
+            .execute(&ctx, json!({ "operation": "explode" }))
+            .await;
         assert!(matches!(status, ToolStatus::Error(_)));
-        assert!(payload["reason"].as_str().unwrap().contains("Invalid operation"));
+        assert!(
+            payload["reason"]
+                .as_str()
+                .unwrap()
+                .contains("Invalid operation")
+        );
     }
 }

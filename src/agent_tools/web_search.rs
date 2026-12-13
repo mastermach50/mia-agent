@@ -60,10 +60,7 @@ impl Tool for WebSearch {
             Some(_) => return err("query must not be empty"),
             None => return err("query argument not found"),
         };
-        let max_results = args["max_results"]
-            .as_u64()
-            .unwrap_or(5)
-            .clamp(1, 10) as i32;
+        let max_results = args["max_results"].as_u64().unwrap_or(5).clamp(1, 10) as i32;
 
         let api_key = match std::env::var("TAVILY_API_KEY") {
             Ok(key) => key,

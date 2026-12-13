@@ -189,10 +189,7 @@ mod tests {
             session_id: "test",
         };
         let (status, payload) = Notify
-            .execute(
-                &ctx,
-                json!({ "message": "hello", "urgency": "urgent" }),
-            )
+            .execute(&ctx, json!({ "message": "hello", "urgency": "urgent" }))
             .await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("urgency"));

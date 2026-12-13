@@ -72,7 +72,10 @@ impl Tool for DocConvert {
     fn permission_prompt(&self, args: &Value) -> (String, String) {
         let source = args["input_path"].as_str().unwrap_or_default();
         let destination = args["output_path"].as_str().unwrap_or_default();
-        ("Convert document".to_string(), format!("{source} -> {destination}"))
+        (
+            "Convert document".to_string(),
+            format!("{source} -> {destination}"),
+        )
     }
     fn availability(&self) -> Result<(), String> {
         which::which("pandoc")
@@ -133,15 +136,7 @@ impl Tool for DocConvert {
         // `--` stops a path like "--lua-filter=x.lua" being parsed as a flag.
         cmd.arg("--").arg(&input_path);
 
-        let outcome = match run_cmd(
-            cmd,
-            None,
-            None,
-            ctx.handle.cancel.clone(),
-            None,
-        )
-        .await
-        {
+        let outcome = match run_cmd(cmd, None, None, ctx.handle.cancel.clone(), None).await {
             Ok(outcome) => outcome,
             Err(e) => return err(format!("Failed to execute pandoc: {e}")),
         };
@@ -161,10 +156,7 @@ impl Tool for DocConvert {
                 "output": outcome.output,
             }))
         } else {
-            let reason = format!(
-                "Conversion failed (exit code {:?})",
-                outcome.exit_code
-            );
+            let reason = format!("Conversion failed (exit code {:?})", outcome.exit_code);
             (
                 ToolStatus::Error(reason.clone()),
                 json!({
@@ -258,7 +250,12 @@ mod tests {
         }))
         .await;
         assert!(matches!(status, ToolStatus::Error(_)));
-        assert!(payload["reason"].as_str().unwrap().contains("not permitted"));
+        assert!(
+            payload["reason"]
+                .as_str()
+                .unwrap()
+                .contains("not permitted")
+        );
     }
 
     #[tokio::test]

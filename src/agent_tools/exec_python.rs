@@ -69,7 +69,10 @@ impl Tool for ExecPython {
         if args["background"].as_bool().unwrap_or(false) {
             (
                 "Run Python in background?".to_string(),
-                args["bg_proc_title"].as_str().unwrap_or_default().to_string(),
+                args["bg_proc_title"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
             )
         } else {
             (
@@ -235,7 +238,12 @@ mod tests {
         }))
         .await;
         assert!(matches!(status, ToolStatus::Error(_)));
-        assert!(payload["reason"].as_str().unwrap().contains("bg_proc_title"));
+        assert!(
+            payload["reason"]
+                .as_str()
+                .unwrap()
+                .contains("bg_proc_title")
+        );
     }
 
     #[tokio::test]

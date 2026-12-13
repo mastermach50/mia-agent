@@ -193,7 +193,10 @@ impl MiaGui {
                 0,
                 SessionEntry {
                     id: self.session.id.clone(),
-                    title: display_title(&self.session.id, &self.session.title.clone().unwrap_or_default()),
+                    title: display_title(
+                        &self.session.id,
+                        &self.session.title.clone().unwrap_or_default(),
+                    ),
                 },
             );
         }
@@ -637,7 +640,10 @@ impl MiaGui {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = display_title(&self.session.id, &self.session.title.clone().unwrap_or_default());
+        let title = display_title(
+            &self.session.id,
+            &self.session.title.clone().unwrap_or_default(),
+        );
 
         div()
             .w_full()

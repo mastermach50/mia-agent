@@ -240,10 +240,7 @@ mod tests {
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["status"], "success");
         assert_eq!(payload["edit_applied"], 1);
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "before core after"
-        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "before core after");
     }
 
     #[tokio::test]

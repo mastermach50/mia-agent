@@ -56,7 +56,10 @@ impl Tool for FSFileOps {
         PermissionClass::Write
     }
     fn permission_prompt(&self, args: &Value) -> (String, String) {
-        let operation = args["operation"].as_str().unwrap_or_default().to_uppercase();
+        let operation = args["operation"]
+            .as_str()
+            .unwrap_or_default()
+            .to_uppercase();
         let source = args["source"].as_str().unwrap_or_default();
         let destination = args["destination"].as_str().unwrap_or_default();
         (format!("{operation} {source}"), destination.to_string())
@@ -83,9 +86,7 @@ impl Tool for FSFileOps {
                     None => return err("destination argument required for move/copy"),
                 };
                 if !overwrite && PathBuf::from(&dest).exists() {
-                    return err(
-                        "Destination already exists (set overwrite: true to replace it)",
-                    );
+                    return err("Destination already exists (set overwrite: true to replace it)");
                 }
 
                 if let Some(parent) = PathBuf::from(&dest).parent()
@@ -147,9 +148,7 @@ impl Tool for FSFileOps {
                 Err(e) if e.kind() == std::io::ErrorKind::IsADirectory => {
                     err("Cannot delete a directory with fs_file_ops (file-only)")
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    err("Source file not found")
-                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => err("Source file not found"),
                 Err(e) => err(format!("Failed to delete file: {e}")),
             },
             _ => err("Invalid operation (use 'move', 'copy' or 'delete')"),
@@ -186,7 +185,10 @@ mod tests {
         }))
         .await;
         assert_eq!(status, ToolStatus::Success);
-        assert_eq!(payload["destination"].as_str().unwrap(), dest.to_string_lossy());
+        assert_eq!(
+            payload["destination"].as_str().unwrap(),
+            dest.to_string_lossy()
+        );
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "data");
 
         let (status, payload) = run(json!({

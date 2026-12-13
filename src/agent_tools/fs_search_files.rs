@@ -81,9 +81,7 @@ impl Tool for FSSearchFiles {
         let path = expand_tilde(args["path"].as_str().unwrap_or("."));
         let mode = args["mode"].as_str().unwrap_or("regex");
         if mode != "regex" && mode != "raw" {
-            return err(format!(
-                "Invalid mode '{mode}'. Use 'regex' or 'raw'"
-            ));
+            return err(format!("Invalid mode '{mode}'. Use 'regex' or 'raw'"));
         }
         let max_depth = args["max_depth"].as_u64().unwrap_or(DEFAULT_MAX_DEPTH);
         let max_results = args["max_results"]
@@ -326,9 +324,7 @@ mod tests {
         if let Value::Object(mut map) = extra {
             object.append(&mut map);
         }
-        FSSearchFiles
-            .execute(&ctx, Value::Object(object))
-            .await
+        FSSearchFiles.execute(&ctx, Value::Object(object)).await
     }
 
     #[tokio::test]
@@ -371,11 +367,8 @@ mod tests {
         let dir = TempDir::new("search_files_raw");
         std::fs::write(dir.join("file.txt"), "a.b\naxb\n").unwrap();
 
-        let (status, payload) = search(
-            dir.path(),
-            json!({ "pattern": "a.b", "mode": "raw" }),
-        )
-        .await;
+        let (status, payload) =
+            search(dir.path(), json!({ "pattern": "a.b", "mode": "raw" })).await;
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["count"], 1);
         assert_eq!(payload["matches"][0]["text"], "a.b");
@@ -404,11 +397,8 @@ mod tests {
         let dir = TempDir::new("search_files_truncate");
         std::fs::write(dir.join("file.txt"), "hit\nhit\nhit\nhit\nhit\n").unwrap();
 
-        let (status, payload) = search(
-            dir.path(),
-            json!({ "pattern": "hit", "max_results": 2 }),
-        )
-        .await;
+        let (status, payload) =
+            search(dir.path(), json!({ "pattern": "hit", "max_results": 2 })).await;
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["count"], 2);
         assert_eq!(payload["matches"].as_array().unwrap().len(), 2);
@@ -451,8 +441,7 @@ mod tests {
     #[tokio::test]
     async fn invalid_mode_is_an_error() {
         let dir = TempDir::new("search_files_mode");
-        let (status, payload) =
-            search(dir.path(), json!({ "pattern": "x", "mode": "glob" })).await;
+        let (status, payload) = search(dir.path(), json!({ "pattern": "x", "mode": "glob" })).await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("Invalid mode"));
     }

@@ -10,8 +10,8 @@ use std::{
 
 use crate::agent_loop::AgentHandle;
 
-pub mod common;
 mod bg_proc;
+pub mod common;
 mod datetime;
 mod doc_convert;
 mod doc_create;

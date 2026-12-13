@@ -233,9 +233,7 @@ mod tests {
         if let Value::Object(mut map) = extra {
             object.append(&mut map);
         }
-        FSSearchDirs
-            .execute(&ctx, Value::Object(object))
-            .await
+        FSSearchDirs.execute(&ctx, Value::Object(object)).await
     }
 
     #[tokio::test]
@@ -318,8 +316,7 @@ mod tests {
         let (_, payload) = search(dir.path(), json!({ "pattern": "secret" })).await;
         assert_eq!(payload["count"], 0);
 
-        let (_, payload) =
-            search(dir.path(), json!({ "pattern": "secret", "hidden": true })).await;
+        let (_, payload) = search(dir.path(), json!({ "pattern": "secret", "hidden": true })).await;
         assert_eq!(payload["count"], 1);
     }
 
@@ -348,8 +345,7 @@ mod tests {
     #[tokio::test]
     async fn invalid_mode_and_type_are_errors() {
         let dir = TempDir::new("search_dirs_invalid");
-        let (status, payload) =
-            search(dir.path(), json!({ "pattern": "x", "mode": "raw2" })).await;
+        let (status, payload) = search(dir.path(), json!({ "pattern": "x", "mode": "raw2" })).await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("Invalid mode"));
 
