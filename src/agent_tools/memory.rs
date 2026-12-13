@@ -5,7 +5,10 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::{
+    agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok},
+    config::AppConfig,
+};
 
 #[derive(Debug)]
 pub struct Memory;
@@ -14,22 +17,12 @@ pub struct Memory;
 const SEPARATOR: &str = "§";
 
 /// Parse the memory file into individual facts.
-///
-/// Lines equal to "§" separate facts. Multiple non-empty lines inside one
-/// block are also treated as separate facts so older files (written before the
-/// separator was enforced) are normalized on the next write.
 fn parse_facts(contents: &str) -> Vec<String> {
     contents
         .split('\n')
         .map(str::trim)
-        .flat_map(|line| {
-            if line == SEPARATOR {
-                vec![]
-            } else {
-                vec![line.to_string()]
-            }
-        })
-        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .filter(|line| line != SEPARATOR)
         .collect()
 }
 
@@ -43,8 +36,8 @@ fn render_facts(facts: &[String]) -> String {
 
 fn memory_path(memory_type: &str) -> PathBuf {
     match memory_type {
-        "user" => crate::config::AppConfig::tree().user_memory_file,
-        _ => crate::config::AppConfig::tree().system_memory_file,
+        "user" => AppConfig::tree().user_memory_file,
+        _ => AppConfig::tree().system_memory_file,
     }
 }
 

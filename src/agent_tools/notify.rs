@@ -31,7 +31,7 @@ impl Tool for Notify {
                 "name": self.name(),
                 "description": indoc::indoc! {
                     "Send a desktop system notification to the user. Use when the user should
-                    be alerted outside the terminal: a long task finished, a build passed or
+                    be alerted outside the UI, a long task finished, a build passed or
                     failed, or input is needed and the user may be away. Do not notify on every
                     tool result — only for things worth interrupting."
                 },
