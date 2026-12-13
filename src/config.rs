@@ -56,6 +56,7 @@ pub struct TuiConfig {
     pub username: String,
     pub max_history: usize,
     pub show_reasoning: bool,
+    pub render_markdown: bool,
     pub streaming: bool,
 }
 
@@ -65,6 +66,7 @@ impl Default for TuiConfig {
             username: "user".to_string(),
             max_history: 1000,
             show_reasoning: true,
+            render_markdown: true,
             streaming: true,
         }
     }

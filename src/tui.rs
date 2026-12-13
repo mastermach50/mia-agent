@@ -1,5 +1,6 @@
 use std::{borrow::Cow, time::Duration};
 
+use ansi_to_tui::IntoText;
 use anyhow::{Context, Result, bail};
 use crossterm::{
     event::{
@@ -18,6 +19,7 @@ use ratatui::{
     widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
 use ratatui_textarea::{TextArea, WrapMode};
+use termimad::MadSkin;
 use textwrap::WordSplitter;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -421,20 +423,33 @@ impl AppState {
         if let Some(reasoning) = msg.reasoning.clone()
             && !reasoning.is_empty()
         {
-            let chunks = split_by_width(&reasoning, self.chat_width().saturating_sub(2));
+            if AppConfig::config().tui.show_reasoning {
+                let chunks = split_by_width(&reasoning, self.chat_width().saturating_sub(2));
 
-            for chunk in chunks {
-                output.push(Line::from(vec!["┃ ".magenta(), chunk.dark_gray().italic()]));
+                for chunk in chunks {
+                    output.push(Line::from(vec!["┃ ".magenta(), chunk.dark_gray().italic()]));
+                }
+            } else {
+                output.push(Line::from("Thinking...".dark_gray().italic()));
             }
         }
 
         if let Some(content) = msg.content.clone()
             && !content.is_empty()
         {
-            let chunks = split_by_width(&content, self.chat_width());
+            if AppConfig::config().tui.render_markdown {
+                let ansi = MadSkin::default()
+                    .text(&content, Some(self.chat_width()))
+                    .to_string();
 
-            for chunk in chunks {
-                output.push(Line::from(chunk));
+                output.extend(
+                    ansi.into_text()
+                        .expect("Failed to convert ansi to text")
+                        .lines,
+                );
+            } else {
+                 let chunks = split_by_width(&content, self.chat_width());
+                 output.extend(chunks.into_iter().map(Line::from));
             }
         }
 

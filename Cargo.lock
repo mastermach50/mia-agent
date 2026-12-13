@@ -284,6 +284,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ansi-to-tui"
+version = "9.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "818397e178e5f9b7a55c5256f319be4a326c778d0af6184152a876a1a97aca84"
+dependencies = [
+ "lru",
+ "nom 8.0.0",
+ "ratatui-core",
+ "simdutf8",
+ "smallvec",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "anstream"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2004,7 +2018,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.2",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -5170,6 +5184,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "markdown-model"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84b8af2dd4208b7afbe328a488039961b2b638c36b0b4311c21626003469a180"
+dependencies = [
+ "pulldown-cmark",
+]
+
+[[package]]
+name = "markdown-ratatui"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4f5f4686d293bd15c7106919c9a406cbc20b4225e70438a89156f0f0ab82f4f"
+dependencies = [
+ "markdown-model",
+ "ratatui-core",
+ "unicode-segmentation",
+ "unicode-width 0.2.2",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5270,6 +5305,7 @@ dependencies = [
 name = "mia-agent"
 version = "0.3.0"
 dependencies = [
+ "ansi-to-tui",
  "anyhow",
  "async-trait",
  "bytesize",
@@ -5286,6 +5322,7 @@ dependencies = [
  "inquire",
  "itertools 0.14.0",
  "log",
+ "markdown-ratatui",
  "os_info",
  "rand 0.10.2",
  "ratatui",
@@ -6790,9 +6827,9 @@ dependencies = [
 
 [[package]]
 name = "pulldown-cmark"
-version = "0.13.4"
+version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9f068eba8e7071c5f9511831b44f32c740d5adf574e990f946ddb53db2f314e"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
 dependencies = [
  "bitflags 2.13.1",
  "getopts",
@@ -8516,7 +8553,7 @@ version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c2499c2d826531388872b2268718aed907a39bd785ab0dcfe57fab26283f92e"
 dependencies = [
- "skrifa 0.42.1",
+ "skrifa 0.44.0",
  "yazi",
  "zeno",
 ]
@@ -8784,7 +8821,7 @@ dependencies = [
  "parking_lot",
  "rustix",
  "signal-hook",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
