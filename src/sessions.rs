@@ -45,7 +45,7 @@ pub struct PartialSession {
     #[tabled(skip)]
     #[allow(unused)]
     pub created: DateTime<Local>,
-    #[tabled(rename = "Modified")]
+    #[tabled(rename = "Modified", display = "format_time")]
     pub modified: DateTime<Local>,
     // History not included
 }
@@ -203,4 +203,8 @@ pub fn list_sessions(keep_invalid: bool) -> Result<Vec<PartialSession>> {
     }
 
     Ok(sessions)
+}
+
+fn format_time(dt: &DateTime<Local>) -> String {
+    dt.format("%Y-%m-%d %H:%M:%S").to_string()
 }

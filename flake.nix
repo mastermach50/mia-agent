@@ -31,37 +31,6 @@
       craneLib = (crane.mkLib pkgs).overrideToolchain fenixComplete.toolchain;
     in
     {
-      devShells."${system}".default = pkgs.mkShell {
-        name = "mia-shell";
-
-        nativeBuildInputs = with pkgs; [
-          fenixComplete.toolchain
-          fenixComplete.rust-analyzer
-          lldb
-          pkg-config
-        ];
-
-        buildInputs = with pkgs; [
-          fontconfig
-          libheif
-          libxkbcommon
-          libxcb
-          wayland
-          vulkan-loader
-        ];
-
-        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (
-          with pkgs;
-          [
-            wayland
-            libxkbcommon
-            vulkan-loader
-          ]
-        );
-
-        VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json";
-      };
-
       packages."${system}".default = pkgs.callPackage ./package.nix { inherit craneLib; };
     };
 }

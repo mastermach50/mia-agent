@@ -1,6 +1,6 @@
 #![feature(file_buffered)]
 
-use anyhow::{Context, Ok, Result, bail};
+use anyhow::{Context, Ok, Result};
 use clap::Parser;
 use env_logger::Env;
 use tabled::{Table, settings::Style};
@@ -23,7 +23,7 @@ use log::info;
 
 use crate::{
     providers::ProviderRegistry,
-    sessions::{Session, list_sessions},
+    sessions::list_sessions,
 };
 
 #[tokio::main]

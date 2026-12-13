@@ -13,9 +13,7 @@
   texliveFull,
   ripgrep,
   tree,
-  # build-time
   pkg-config,
-  # build + link inputs
   expat,
   fontconfig,
   freetype,
@@ -38,15 +36,13 @@ let
     texliveFull
   ];
 
-  # Libraries dlopen'd at runtime (vulkan, EGL, wayland-client, xkbcommon) can't
-  # be found through the linker rpath, so expose them via LD_LIBRARY_PATH.
   runtimeLibs = [
     vulkan-loader
     libglvnd
     libxkbcommon
     wayland
-    fontconfig # dlopen'd by font-kit (yeslogic-fontconfig-sys)
-    freetype # fontconfig's backend
+    fontconfig
+    freetype
   ];
 
   commonArgs = {
@@ -75,13 +71,13 @@ craneLib.buildPackage (
   // {
     inherit cargoArtifacts;
 
-    # The unit tests hit the network and write to $HOME, which the sandbox
-    # forbids; run them outside the Nix build instead.
+    # Some tests exist for inspecting the data from APIs which will never pass
+    # in a nix build environment
     doCheck = false;
 
     postInstall = ''
-      wrapProgram $out/bin/mia \
-        --prefix PATH : ${lib.makeBinPath runtimeDeps} \
+      wrapProgram $out/bin/mia
+        --prefix PATH : ${lib.makeBinPath runtimeDeps}
         --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs}
     '';
 
