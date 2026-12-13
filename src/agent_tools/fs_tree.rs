@@ -198,6 +198,9 @@ impl Tool for FSTree {
         let mut lines = Vec::new();
         lines.push(tree.name.clone());
         render_children(&tree, "", max_depth, 0, &mut lines);
+        if tree.deeper > 0 {
+            lines.push(format!("… ({} more entries)", tree.deeper));
+        }
 
         let tree_text = lines.join("\n");
         ctx.handle
@@ -341,6 +344,25 @@ mod tests {
         assert_eq!(payload["is_truncated"], true);
         let rendered = payload["tree"].as_str().unwrap();
         assert!(rendered.contains("more entries"));
+    }
+
+    #[tokio::test]
+    async fn max_depth_zero_reports_more_entries() {
+        if !available() {
+            return;
+        }
+        let dir = TempDir::new("tree_depth_zero");
+        std::fs::write(dir.join("a.txt"), "").unwrap();
+        std::fs::write(dir.join("b.txt"), "").unwrap();
+
+        let (status, payload) = tree(dir.path(), json!({ "max_depth": 0 })).await;
+        assert_eq!(status, ToolStatus::Success);
+        assert_eq!(payload["is_truncated"], true);
+        let rendered = payload["tree"].as_str().unwrap();
+        assert!(
+            rendered.contains("… (2 more entries)"),
+            "tree was {rendered}"
+        );
     }
 
     #[tokio::test]

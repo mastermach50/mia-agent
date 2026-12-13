@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, RwLock};
 use std::{env, fs};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use config::{Config, Environment, File, FileFormat};
 use log::{debug, warn};
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,8 @@ pub struct ModelConfig {
 impl Default for ModelConfig {
     fn default() -> Self {
         Self {
-            provider: "openrouter".to_string(),
-            name: "nvidia/nemotron-3.5-super-vl:free".to_string(),
+            provider: "".to_string(),
+            name: "".to_string(),
             reasoning: "medium".to_string(),
         }
     }
@@ -183,7 +183,14 @@ impl AppConfig {
     fn validate_config(config: AppConfig) -> Result<()> {
         // Validate provider and check if api key is present
         let provider_id = config.model.provider.clone();
+        if provider_id.is_empty() {
+            bail!("No provider set");
+        }
         ProviderRegistry::validate(&provider_id).unwrap(); // QUES: Maybe properly print errors
+
+        if config.model.name.is_empty() {
+            bail!("No model set");
+        }
 
         // Check for Tavily API key (warning only, tools will just be unavailable)
         if env::var("TAVILY_API_KEY").is_err() {

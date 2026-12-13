@@ -96,7 +96,7 @@ impl Tool for FSWriteFile {
             Ok(()) => ok(json!({
                 "status": "success",
                 "path": path,
-                "size": content.len(),
+                "size_bytes": content.len(),
             })),
             Err(e) => err(format!("Failed to write file: {e}")),
         }
@@ -127,7 +127,7 @@ mod tests {
             .await;
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["status"], "success");
-        assert_eq!(payload["size"], 5);
+        assert_eq!(payload["size_bytes"], 5);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
     }
 

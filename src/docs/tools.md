@@ -265,8 +265,8 @@ Read any text or document like file. Text files (txt, rtf, csv, source code file
 - status
 - path
 - content
-- content_len
-- total_len
+- content_len_chars
+- total_len_chars
 - is_converted
 - is_truncated
 
@@ -360,7 +360,7 @@ Write utf-8 text content to a file. Creates missing parent directories by defaul
 ### Output
 - status
 - path
-- size
+- size_bytes
 
 ---
 

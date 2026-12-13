@@ -37,8 +37,9 @@ impl Tool for FSSearchFiles {
                 "description": indoc::indoc! {
                     "Search file contents recursively with ripgrep. Respects .gitignore and
                     skips hidden files by default. The pattern is a regex by default; use
-                    mode \"raw\" for literal text. Use this to find a string, function,
-                    symbol, or pattern across files."
+                    mode \"raw\" for literal text. `matches` contains ripgrep's raw `--json`
+                    event objects. Use this to find a string, function, symbol, or pattern
+                    across files."
                 },
                 "parameters": {
                     "type": "object",
@@ -175,30 +176,45 @@ impl Tool for FSSearchFiles {
             );
         }
 
+        let events = outcome
+            .output
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|event| event["type"] != "summary")
+            .collect::<Vec<_>>();
+
+        let total_matches = events
+            .iter()
+            .filter(|event| event["type"] == "match")
+            .count();
+
         if count_only {
-            let count = count_match_events(&outcome.output);
             return ok(json!({
                 "status": "success",
-                "count": count,
+                "count": total_matches,
                 "exitcode": outcome.exit_code,
             }));
         }
 
-        let mut matches = parse_matches(&outcome.output);
-        let is_truncated = matches.len() > max_results;
-        if is_truncated {
-            matches.truncate(max_results);
+        // Return rg's JSON events unmodified. Truncation stops at a match
+        // boundary so context events keep their original association.
+        let mut matches = Vec::new();
+        let mut kept_matches = 0usize;
+        let mut is_truncated = false;
+        for event in events {
+            if event["type"] == "match" {
+                if kept_matches == max_results {
+                    is_truncated = true;
+                    break;
+                }
+                kept_matches += 1;
+            }
+            matches.push(event);
         }
-        let count = matches.len();
 
         let rendered = matches
             .iter()
-            .map(|matched| {
-                let path = matched["path"].as_str().unwrap_or("");
-                let line = matched["line"].as_u64().unwrap_or(0);
-                let text = matched["text"].as_str().unwrap_or("");
-                format!("{path}:{line}:{text}")
-            })
+            .filter_map(match_event_line)
             .collect::<Vec<_>>()
             .join("\n");
         ctx.handle
@@ -206,7 +222,7 @@ impl Tool for FSSearchFiles {
 
         ok(json!({
             "status": "success",
-            "count": count,
+            "count": kept_matches,
             "matches": matches,
             "is_truncated": is_truncated,
             "exitcode": outcome.exit_code,
@@ -214,93 +230,18 @@ impl Tool for FSSearchFiles {
     }
 }
 
-/// Count `match` events (matching lines) in rg's JSON stream.
-fn count_match_events(output: &str) -> usize {
-    output
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|value| value["type"] == "match")
-        .count()
-}
-
-/// Parse rg's JSON stream into match objects with optional context.
-///
-/// Context lines between two matches are attached to both: as `context_after`
-/// of the previous match and `context_before` of the next one.
-fn parse_matches(output: &str) -> Vec<Value> {
-    let mut matches: Vec<Value> = Vec::new();
-    let mut current_path = String::new();
-    let mut last_match: Option<usize> = None;
-    let mut pending_context: Vec<String> = Vec::new();
-
-    for line in output.lines() {
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        match value["type"].as_str().unwrap_or_default() {
-            "begin" => {
-                current_path = value["data"]["path"]["text"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-                last_match = None;
-                pending_context.clear();
-            }
-            "context" => {
-                let text = event_text(&value);
-                if let Some(index) = last_match
-                    && let Some(object) = matches[index].as_object_mut()
-                {
-                    push_context(object, "context_after", text.clone());
-                }
-                pending_context.push(text);
-            }
-            "match" => {
-                let path = value["data"]["path"]["text"]
-                    .as_str()
-                    .filter(|path| !path.is_empty())
-                    .unwrap_or(&current_path)
-                    .to_string();
-                let mut object = serde_json::Map::new();
-                object.insert("path".to_string(), json!(path));
-                object.insert("line".to_string(), value["data"]["line_number"].clone());
-                object.insert("text".to_string(), json!(event_text(&value)));
-                if !pending_context.is_empty() {
-                    object.insert(
-                        "context_before".to_string(),
-                        json!(std::mem::take(&mut pending_context)),
-                    );
-                }
-                matches.push(Value::Object(object));
-                last_match = Some(matches.len() - 1);
-                pending_context.clear();
-            }
-            "end" => {
-                last_match = None;
-                pending_context.clear();
-            }
-            _ => {}
-        }
+/// Render one rg `match` event as `path:line:text` for the UI.
+fn match_event_line(event: &Value) -> Option<String> {
+    if event["type"] != "match" {
+        return None;
     }
-
-    matches
-}
-
-fn event_text(value: &Value) -> String {
-    value["data"]["lines"]["text"]
+    let path = event["data"]["path"]["text"].as_str().unwrap_or("");
+    let line = event["data"]["line_number"].as_u64().unwrap_or(0);
+    let text = event["data"]["lines"]["text"]
         .as_str()
-        .unwrap_or_default()
-        .trim_end_matches(['\r', '\n'])
-        .to_string()
-}
-
-fn push_context(object: &mut serde_json::Map<String, Value>, key: &str, text: String) {
-    match object.get_mut(key) {
-        Some(Value::Array(array)) => array.push(Value::String(text)),
-        _ => {
-            object.insert(key.to_string(), json!([text]));
-        }
-    }
+        .unwrap_or("")
+        .trim_end_matches(['\r', '\n']);
+    Some(format!("{path}:{line}:{text}"))
 }
 
 #[cfg(test)]
@@ -340,7 +281,20 @@ mod tests {
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["status"], "success");
         assert_eq!(payload["count"], 1);
-        assert_eq!(payload["matches"][0]["text"], "needle here");
+        let match_event = payload["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["type"] == "match")
+            .unwrap();
+        assert_eq!(match_event["data"]["line_number"], 2);
+        assert_eq!(
+            match_event["data"]["lines"]["text"]
+                .as_str()
+                .unwrap()
+                .trim_end(),
+            "needle here"
+        );
         assert_eq!(payload["is_truncated"], false);
     }
 
@@ -356,7 +310,13 @@ mod tests {
         let (status, payload) = search(&file, json!({ "pattern": "target" })).await;
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["count"], 1);
-        assert_eq!(payload["matches"][0]["line"], 2);
+        let match_event = payload["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["type"] == "match")
+            .unwrap();
+        assert_eq!(match_event["data"]["line_number"], 2);
     }
 
     #[tokio::test]
@@ -371,7 +331,19 @@ mod tests {
             search(dir.path(), json!({ "pattern": "a.b", "mode": "raw" })).await;
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["count"], 1);
-        assert_eq!(payload["matches"][0]["text"], "a.b");
+        let match_event = payload["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["type"] == "match")
+            .unwrap();
+        assert_eq!(
+            match_event["data"]["lines"]["text"]
+                .as_str()
+                .unwrap()
+                .trim_end(),
+            "a.b"
+        );
     }
 
     #[tokio::test]
@@ -401,17 +373,24 @@ mod tests {
             search(dir.path(), json!({ "pattern": "hit", "max_results": 2 })).await;
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["count"], 2);
-        assert_eq!(payload["matches"].as_array().unwrap().len(), 2);
+        let match_count = payload["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "match")
+            .count();
+        assert_eq!(match_count, 2);
+        assert_eq!(payload["count"], 2);
         assert_eq!(payload["is_truncated"], true);
     }
 
     #[tokio::test]
-    async fn attaches_context_lines() {
+    async fn returns_raw_rg_events_with_correct_context() {
         if !available() {
             return;
         }
         let dir = TempDir::new("search_files_context");
-        std::fs::write(dir.join("file.txt"), "a\nbefore\ntarget\nafter\nz\n").unwrap();
+        std::fs::write(dir.join("file.txt"), "A\ntarget1\nB\nC\nD\nE\ntarget2\nF\n").unwrap();
 
         let (status, payload) = search(
             dir.path(),
@@ -419,9 +398,26 @@ mod tests {
         )
         .await;
         assert_eq!(status, ToolStatus::Success);
-        let matched = &payload["matches"][0];
-        assert_eq!(matched["context_before"][0], "before");
-        assert_eq!(matched["context_after"][0], "after");
+
+        let events = payload["matches"].as_array().unwrap();
+        let matches = events
+            .iter()
+            .filter(|event| event["type"] == "match")
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0]["data"]["line_number"], 2);
+        assert_eq!(matches[1]["data"]["line_number"], 7);
+        // Context is not merged into synthetic fields; raw events keep their
+        // own line numbers and associations.
+        assert!(matches[0].get("context_before").is_none());
+        assert!(matches[0].get("context_after").is_none());
+
+        let context_lines = events
+            .iter()
+            .filter(|event| event["type"] == "context")
+            .map(|event| event["data"]["line_number"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(context_lines, vec![1, 3, 6, 8]);
     }
 
     #[tokio::test]

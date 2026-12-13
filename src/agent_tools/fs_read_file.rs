@@ -4,9 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use xberg::{ExtractInput, ExtractionConfig};
 
-use crate::agent_tools::common::expand_tilde;
+use crate::agent_tools::common::{expand_tilde, extract_with_xberg};
 use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
 
 #[derive(Debug)]
@@ -128,24 +127,11 @@ impl Tool for FSReadFile {
             "status": "success",
             "path": path,
             "content": chunk,
-            "content_len": content_len,
-            "total_len": total_len,
+            "content_len_chars": content_len,
+            "total_len_chars": total_len,
             "is_converted": converted,
             "is_truncated": is_truncated,
         }))
-    }
-}
-
-async fn extract_with_xberg(path: &Path) -> Result<String, String> {
-    let extraction_config = ExtractionConfig::default();
-    let input = ExtractInput::from_uri(path.to_string_lossy().to_string());
-    match xberg::extract(input, &extraction_config).await {
-        Ok(extracted) => extracted
-            .results
-            .first()
-            .map(|result| result.content.clone())
-            .ok_or_else(|| "Document contained no extractable content".to_string()),
-        Err(e) => Err(format!("Failed to extract document: {e}")),
     }
 }
 
@@ -178,8 +164,8 @@ mod tests {
         let (status, payload) = read(&path, json!({ "offset": 2, "max_chars": 4 })).await;
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["content"], "cdef");
-        assert_eq!(payload["content_len"], 4);
-        assert_eq!(payload["total_len"], 10);
+        assert_eq!(payload["content_len_chars"], 4);
+        assert_eq!(payload["total_len_chars"], 10);
         assert_eq!(payload["is_converted"], false);
         assert_eq!(payload["is_truncated"], true);
     }
