@@ -100,7 +100,7 @@ impl AppConfig {
         let soul_file = mia_dir.join("SOUL.md");
         let memory_dir = mia_dir.join("memories");
         let user_memory_file = memory_dir.join("USER.md");
-        let system_memory_file = memory_dir.join("MEMORY.md");
+        let system_memory_file = memory_dir.join("SYSTEM.md");
         let tui_history_file = mia_dir.join(".mia_tui_history");
 
         let tree = ConfigTree {
@@ -132,14 +132,28 @@ impl AppConfig {
         tree
     }
 
+    /// Loads environment variables from `~/.mia/.env` into the process
+    /// environment.
+    ///
+    /// This must be called once at startup, before anything that reads
+    /// environment variables (tool availability checks, providers, ...) is
+    /// initialized. `dotenvy` never overrides variables that are already set
+    /// in the environment.
+    pub fn init_env() -> Result<()> {
+        let env_file = AppConfig::tree().env_file;
+        dotenvy::from_path(&env_file)
+            .with_context(|| format!("Failed to load .env file: {}", env_file.display()))?;
+        debug!("Loaded .env file from {}", env_file.display());
+        Ok(())
+    }
+
     /// Loads the app config using
     /// Env variables > config.toml > internal defaults
     /// and returns it.
     fn load() -> Result<Self> {
-        // Load environment variables from .env file
-        let env_file = AppConfig::tree().env_file;
-        dotenvy::from_path(AppConfig::tree().env_file).context("Failed to load .env file")?;
-        debug!("Loaded .env file from {:?}", env_file);
+        // Load environment variables from the .env file (no-op if the process
+        // environment was already initialized by `init_env`).
+        Self::init_env()?;
 
         let config_file = AppConfig::tree().config_file;
         let default_config_toml = toml::to_string(&AppConfig::default())?;

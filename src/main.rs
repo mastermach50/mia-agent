@@ -35,6 +35,10 @@ async fn main() -> Result<()> {
     // Parse CLI args
     let cli = Cli::parse();
 
+    // Load ~/.mia/.env into the process environment before anything that
+    // reads env vars (tool availability checks, providers, ...) runs.
+    AppConfig::init_env()?;
+
     // AppConfig autoloads on first config() call
 
     // Load providers

@@ -71,13 +71,15 @@ craneLib.buildPackage (
   // {
     inherit cargoArtifacts;
 
+    passthru = { inherit runtimeDeps runtimeLibs; };
+
     # Some tests exist for inspecting the data from APIs which will never pass
     # in a nix build environment
     doCheck = false;
 
     postInstall = ''
-      wrapProgram $out/bin/mia
-        --prefix PATH : ${lib.makeBinPath runtimeDeps}
+      wrapProgram $out/bin/mia \
+        --prefix PATH : ${lib.makeBinPath runtimeDeps} \
         --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs}
     '';
 

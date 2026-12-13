@@ -47,7 +47,7 @@ const PLACEHOLDER_BUSY: &str = "Executing... Press Ctrl+C to cancel";
 pub enum StartType {
     New,
     Last,
-    Resume(String)
+    Resume(String),
 }
 
 pub async fn run(start_type: StartType) -> Result<()> {
@@ -70,7 +70,7 @@ pub async fn run(start_type: StartType) -> Result<()> {
 
     terminal.draw(draw_splash_screen)?;
 
-    // Fetch context length from provider
+    // Verify model exists and get its details
     match ProviderRegistry::current()
         .model(&AppConfig::config().model.name)
         .await
@@ -79,10 +79,12 @@ pub async fn run(start_type: StartType) -> Result<()> {
             if let Some(modelinfo) = modelinfo {
                 state.context = modelinfo.context;
             } else {
-                state.context = 0;
+                bail!("Could not find specified model");
             }
         }
-        Err(_) => state.context = 0,
+        Err(_) => {
+            bail!("Failed to fetch model details");
+        }
     };
 
     match start_type {
@@ -117,25 +119,23 @@ pub async fn run(start_type: StartType) -> Result<()> {
                 }
             };
         }
-        StartType::Resume(id) => {
-            match Session::load(&id) {
-                Ok(session) => {
-                    state.session = session;
-                    state.re_render_messages()?;
-                    if let Some(title) = &state.session.title {
-                        execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;
-                    }
-                    state.send_harness_message(&format!("Loaded session: {}", id))?;
+        StartType::Resume(id) => match Session::load(&id) {
+            Ok(session) => {
+                state.session = session;
+                state.re_render_messages()?;
+                if let Some(title) = &state.session.title {
+                    execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;
                 }
-                Err(e) => {
-                    if !Session::exists(&id) {
-                        bail!("The given session id does not exist");
-                    } else {
-                        bail!(e);
-                    }
+                state.send_harness_message(&format!("Loaded session: {}", id))?;
+            }
+            Err(e) => {
+                if !Session::exists(&id) {
+                    bail!("The given session id does not exist");
+                } else {
+                    bail!(e);
                 }
             }
-        }
+        },
     }
 
     while !state.exit {
@@ -347,7 +347,8 @@ impl AppState {
 
         // Generate title
         if self.session.title.is_none() {
-            self.session.spawn_title_generation(self.bg_event_tx.clone());
+            self.session
+                .spawn_title_generation(self.bg_event_tx.clone());
         }
 
         // Snap to the end of the chat

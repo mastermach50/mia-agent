@@ -45,7 +45,7 @@ pub fn get_system_prompt() -> Result<String> {
 
     # Core Execution Loop
     You operate on a **Plan → Inspect → Execute → Verify** cycle:
-    1. **Inspect First**: Probe workspace state using read-only tools (`fs_read_file`, `fs_grep_files`, `fs_list_dir`) before taking action. Never make blind changes.
+    1. **Inspect First**: Probe workspace state using read-only tools (`fs_read_file`, `fs_search_files`, `fs_list_dir`) before taking action. Never make blind changes.
     2. **Execute Autonomously**: Chain tools in sequence to achieve complete task resolution. Do not stop halfway to report partial progress unless blocked.
     3. **Verify State**: Always run tests, build scripts, or inspect patched files after writing or executing changes to confirm correctness.
     4. **Fail Forward**: Diagnostic tool failures directly. Interpret output, adapt strategy, and retry automatically.

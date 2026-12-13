@@ -29,8 +29,13 @@
       pkgs = import nixpkgs { inherit system; };
       fenixComplete = fenix.packages."${system}".complete;
       craneLib = (crane.mkLib pkgs).overrideToolchain fenixComplete.toolchain;
+      mia = pkgs.callPackage ./package.nix { inherit craneLib; };
     in
     {
-      packages."${system}".default = pkgs.callPackage ./package.nix { inherit craneLib; };
+      packages."${system}".default = mia;
+      devShells."${system}".default = mia.overrideAttrs (old: {
+        nativeBuildInputs = old.nativeBuildInputs ++ mia.runtimeDeps;
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath mia.runtimeLibs;
+      });
     };
 }
