@@ -70,7 +70,7 @@ impl Tool for FSFileOps {
     fn availability(&self) -> Result<(), String> {
         Ok(())
     }
-    async fn execute(&self, _ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, _ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let operation = match args["operation"].as_str() {
             Some(operation) => operation,
             None => return err("operation argument not found"),
@@ -224,11 +224,8 @@ mod tests {
 
     async fn run(args: Value) -> (ToolStatus, Value) {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        FSFileOps.execute(&ctx, args).await
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        FSFileOps.execute(&mut ctx, args).await
     }
 
     #[tokio::test]

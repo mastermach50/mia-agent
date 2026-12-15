@@ -72,7 +72,7 @@ impl Tool for Notify {
             .map(|_| ())
             .map_err(|_| "powershell not found".to_string());
     }
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let message = match args["message"].as_str() {
             Some(message) if !message.is_empty() => message,
             Some(_) => return err("message must not be empty"),
@@ -189,11 +189,8 @@ mod tests {
     #[tokio::test]
     async fn missing_message_is_an_error() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        let (status, payload) = Notify.execute(&ctx, json!({})).await;
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        let (status, payload) = Notify.execute(&mut ctx, json!({})).await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("message"));
     }
@@ -225,12 +222,9 @@ mod tests {
     #[tokio::test]
     async fn invalid_urgency_is_an_error() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
         let (status, payload) = Notify
-            .execute(&ctx, json!({ "message": "hello", "urgency": "urgent" }))
+            .execute(&mut ctx, json!({ "message": "hello", "urgency": "urgent" }))
             .await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("urgency"));

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -121,13 +122,13 @@ impl AgentHandle {
         rx.await.unwrap_or(false)
     }
 
-    pub fn partial_tool_output(&self, output: String) {
+    fn partial_tool_output(&self, output: String) {
         self.tx.send(AgentEvent::PartialToolOutput(output)).unwrap();
 
         trace!("Partial tool output sent");
     }
 
-    pub fn tool_output(&self, msg: &Message) {
+    fn tool_output(&self, msg: &Message) {
         self.tx.send(AgentEvent::ToolOutput(msg.clone())).unwrap();
 
         trace!("Tool output sent");
@@ -253,19 +254,37 @@ pub async fn run_agent(
             for tool_call in tool_calls {
                 let tool_name = tool_call.function.name.clone();
                 let tool_args = tool_call.function.arguments.clone();
-                let ctx = ToolContext {
-                    handle: &handle,
+                let mut ctx = ToolContext::with_callbacks(
+                    &handle,
                     session_id,
-                };
-                let (status, payload) = tokio::select! {
+                    Arc::new({
+                        let handle = handle.clone();
+                        move |output| handle.partial_tool_output(output)
+                    }),
+                    Box::new(|message: &Message| {
+                        handle.tool_output(message);
+                        history.add_message(message.to_owned());
+                    }),
+                );
+                // The output callback borrows the history, so drop the context
+                // before touching the history again below.
+                let call_result = tokio::select! {
                     result = ToolRegistry::call(
-                        &ctx,
+                        &mut ctx,
                         &tool_name,
                         &tool_args
                     ) => {
-                        result
-                    },
+                        Some(result)
+                    }
                     _ = handle.cancel.cancelled() => {
+                        None
+                    }
+                };
+                drop(ctx);
+
+                let (status, payload) = match call_result {
+                    Some(result) => result,
+                    None => {
                         // Even if the tool call is cancelled generate a tool response message so that
                         // every tool call has a corresponding tool response message
                         let tool_call_cancelled_message = Message::new_tool_call_response_message(
@@ -276,7 +295,9 @@ pub async fn run_agent(
                         history.add_message(tool_call_cancelled_message);
 
                         handle.harness_msg("Assistant turn cancelled during tool call.");
-                        history.add_message(Message::new_harness_message("Assistant turn cancelled during tool call."));
+                        history.add_message(Message::new_harness_message(
+                            "Assistant turn cancelled during tool call.",
+                        ));
                         handle.assistant_status_update(Status::Empty);
                         break 'agent_iteration;
                     }

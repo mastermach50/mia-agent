@@ -24,7 +24,7 @@ use textwrap::WordSplitter;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
-    agent_loop::{AgentEvent, AgentHandle},
+    agent_loop::{AgentEvent, AgentHandle, PermissionRequest},
     agent_tools::ToolRegistry,
     config::AppConfig,
     providers::{Message, ProviderRegistry, Role, Status},
@@ -32,14 +32,12 @@ use crate::{
     system_prompt::tui_system_prompt,
     tui::{
         logo::get_logo,
-        permission::{PermissionPopup, PopupAction},
         splash_screen::draw_splash_screen,
         statusbar::{SPINNER_FRAMES, create_statusbar},
     },
 };
 
 mod logo;
-mod permission;
 mod splash_screen;
 mod statusbar;
 
@@ -188,10 +186,10 @@ struct AppState {
     rendered_partial_message: Option<Vec<Line<'static>>>,
     partial_tool_output: Option<Message>,
     rendered_partial_tool_output: Option<Vec<Line<'static>>>,
+    permission_request: Option<PermissionRequest>,
+    rendered_permission_prompt: Option<Vec<Line<'static>>>,
     scroll_offset: usize,
     auto_scroll: bool,
-
-    permission_request: Option<PermissionPopup>,
 
     prompt_tokens: u64,
     completion_tokens: u64,
@@ -229,9 +227,10 @@ impl AppState {
             rendered_partial_message: None,
             partial_tool_output: None,
             rendered_partial_tool_output: None,
+            permission_request: None,
+            rendered_permission_prompt: None,
             scroll_offset: 0,
             auto_scroll: true,
-            permission_request: None,
             prompt_tokens: 0,
             completion_tokens: 0,
             total_tokens: 0,
@@ -271,6 +270,7 @@ impl AppState {
             .flatten()
             .chain(self.rendered_partial_message.iter().flatten())
             .chain(self.rendered_partial_tool_output.iter().flatten())
+            .chain(self.rendered_permission_prompt.iter().flatten())
             .skip(self.scroll_offset)
             .take(chat_area.height as usize)
             .cloned()
@@ -292,20 +292,21 @@ impl AppState {
         frame.render_widget(statusbar, statusbar_area);
 
         // Input Area
-        frame.render_widget(&self.input, input_area);
-
-        // Permission Popup
-        if let Some(popup) = &self.permission_request {
-            popup.draw(frame);
+        if self.permission_request.is_none() {
+            frame.render_widget(&self.input, input_area);
+        } else {
+            let keys = Line::from(vec![
+                "[y Approve] ".green(),
+                "[n Reject] ".red(),
+                "[Ctrl-c Cancel]".yellow(),
+            ]);
+            frame.render_widget(keys, input_area);
         }
     }
 
     fn recalc(&mut self) {
         self.spinner_idx = (self.spinner_idx + 1) % SPINNER_FRAMES.len();
         self.recalculate_scroll_offset();
-        if let Some(popup) = &mut self.permission_request {
-            popup.update_layout(self.term_size);
-        }
     }
 
     fn input_height(&self) -> usize {
@@ -384,6 +385,38 @@ impl AppState {
         Ok(())
     }
 
+    fn render_permission_prompt(&self) -> Vec<Line<'static>> {
+        let mut output: Vec<Line<'static>> = Vec::new();
+
+        let chat_width = self.chat_width();
+        if let Some(permission_request) = &self.permission_request {
+            output.push(Line::from(
+                format!("{:<chat_width$}", " Permission Request")
+                    .on_yellow()
+                    .bold()
+                    .black(),
+            ));
+            output.push(Line::from(
+                format!("{:<chat_width$}", permission_request.header)
+                    .on_yellow()
+                    .bold()
+                    .black(),
+            ));
+
+            for chunk in split_by_width(&permission_request.content, chat_width - 2) {
+                output.push(Line::from(vec![" ".on_yellow(), " ".into(), chunk.into()]));
+            }
+            output.push(Line::from(
+                format!("{:<chat_width$}", " Permission Request")
+                    .on_yellow()
+                    .bold()
+                    .black(),
+            ));
+        }
+
+        output
+    }
+
     fn render_message(&self, msg: &Message) -> Vec<Line<'static>> {
         let mut output: Vec<Line<'static>> = Vec::new();
 
@@ -448,8 +481,8 @@ impl AppState {
                         .lines,
                 );
             } else {
-                 let chunks = split_by_width(&content, self.chat_width());
-                 output.extend(chunks.into_iter().map(Line::from));
+                let chunks = split_by_width(&content, self.chat_width());
+                output.extend(chunks.into_iter().map(Line::from));
             }
         }
 
@@ -493,6 +526,7 @@ impl AppState {
                 .rendered_partial_tool_output
                 .as_ref()
                 .map_or(0, Vec::len)
+            + self.rendered_permission_prompt.as_ref().map_or(0, Vec::len)
     }
 
     fn viewport_height(&self) -> usize {
@@ -515,6 +549,7 @@ impl AppState {
         self.partial_tool_output = None;
         self.rendered_partial_tool_output = None;
         self.permission_request = None;
+        self.rendered_permission_prompt = None;
         self.input.set_placeholder_text(PLACEHOLDER);
         self.status.clear();
         self.session.save()
@@ -531,26 +566,6 @@ impl AppState {
             self.scroll_offset = max_scroll;
             self.auto_scroll = true;
         }
-    }
-
-    fn handle_permission_key(&mut self, key: event::KeyEvent) -> Result<()> {
-        let Some(popup) = &mut self.permission_request else {
-            return Ok(());
-        };
-
-        let allow = match popup.handle_key(key) {
-            PopupAction::Allow => true,
-            PopupAction::Deny => false,
-            PopupAction::CancelTurn => return self.cancel_turn(),
-            PopupAction::None => return Ok(()),
-        };
-
-        if let Some(popup) = self.permission_request.take() {
-            popup.respond(allow);
-            self.status = Status::CallingTools;
-        }
-
-        Ok(())
     }
 
     fn handle_agent_events(&mut self) -> Result<()> {
@@ -624,8 +639,10 @@ impl AppState {
                 AgentEvent::ToolOutput(msg) => {
                     self.partial_tool_output = None;
                     self.rendered_partial_tool_output = None;
-
                     let rendered = self.render_message(&msg);
+
+                    self.session.history.add_message(msg);
+                    self.session.save()?;
                     self.rendered_messages.push(rendered);
                 }
                 AgentEvent::PartialToolOutput(par_str) => {
@@ -664,7 +681,8 @@ impl AppState {
                         continue;
                     }
 
-                    self.permission_request = Some(PermissionPopup::new(request));
+                    self.permission_request = Some(request);
+                    self.rendered_permission_prompt = Some(self.render_permission_prompt());
                     self.status = Status::PermissionRequired;
                 }
             }
@@ -677,24 +695,35 @@ impl AppState {
         let timeout = Duration::from_millis(16);
         if event::poll(timeout)? {
             match event::read()? {
-                Event::Key(key_event)
-                    if key_event.kind != KeyEventKind::Release
-                        && key_event.code != KeyCode::F(5)
-                        && self.permission_request.is_some() =>
-                {
-                    self.handle_permission_key(key_event)?;
-                }
-                Event::Mouse(mouse_event) if self.permission_request.is_some() => {
-                    if let Some(popup) = &mut self.permission_request {
-                        match mouse_event.kind {
-                            MouseEventKind::ScrollUp => popup.scroll_up(2),
-                            MouseEventKind::ScrollDown => popup.scroll_down(2),
+                Event::Key(key_event) if key_event.kind != KeyEventKind::Release => {
+                    let mut consumed = false;
+
+                    if self.permission_request.is_some() {
+                        match key_event.code {
+                            KeyCode::Char('y') => {
+                                if let Some(permission_request) = self.permission_request.take() {
+                                    permission_request.response.send(true).unwrap();
+                                }
+                                self.permission_request = None;
+                                self.rendered_permission_prompt = None;
+                                consumed = true;
+                            }
+                            KeyCode::Char('n') => {
+                                if let Some(permission_request) = self.permission_request.take() {
+                                    permission_request.response.send(false).unwrap();
+                                }
+                                self.permission_request = None;
+                                self.rendered_permission_prompt = None;
+                                consumed = true;
+                            }
                             _ => {}
                         }
                     }
-                }
-                Event::Key(key_event) if key_event.kind != KeyEventKind::Release => {
-                    let mut consumed = false;
+
+                    if consumed {
+                        return Ok(());
+                    }
+
                     match key_event.code {
                         KeyCode::F(5) => {
                             self.redraw = true;
@@ -734,9 +763,7 @@ impl AppState {
                             let viewport_height = self.viewport_height();
                             self.scroll_offset = self.scroll_offset.saturating_sub(viewport_height)
                         }
-                        KeyCode::Char('c')
-                            if key_event.modifiers.contains(KeyModifiers::CONTROL) =>
-                        {
+                        KeyCode::Char('c') if key_event.modifiers == KeyModifiers::CONTROL => {
                             if self.status.is_empty() {
                                 self.exit = true;
                             } else {
@@ -750,6 +777,7 @@ impl AppState {
                         }
                         _ => {}
                     }
+
                     if !consumed {
                         self.input.input(key_event);
                     }

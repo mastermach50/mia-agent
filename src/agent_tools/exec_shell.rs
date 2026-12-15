@@ -4,7 +4,6 @@
 
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -194,7 +193,7 @@ impl Tool for ExecShell {
             .map(|_| ())
             .map_err(|_| "powershell not found".to_string());
     }
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let command = match args["command"].as_str() {
             Some(command) => command.to_string(),
             None => return err("command argument not found"),
@@ -270,9 +269,7 @@ impl Tool for ExecShell {
             };
         }
 
-        let handle = ctx.handle.clone();
-        let partial: Option<Arc<dyn Fn(String) + Send + Sync>> =
-            Some(Arc::new(move |output| handle.partial_tool_output(output)));
+        let partial = Some(ctx.on_partial_tool_output.clone());
 
         let outcome = match run_cmd(
             shell,
@@ -287,8 +284,7 @@ impl Tool for ExecShell {
             Err(e) => return err(format!("Failed to start command: {e}")),
         };
 
-        ctx.handle
-            .tool_output(&Message::new_tooloutput_message(&outcome.output));
+        (ctx.on_tool_output)(&Message::new_tooloutput_message(&outcome.output));
 
         if outcome.cancelled {
             return err("Command cancelled");
@@ -334,11 +330,8 @@ mod tests {
 
     async fn run(args: Value) -> (ToolStatus, Value) {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        ExecShell.execute(&ctx, args).await
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        ExecShell.execute(&mut ctx, args).await
     }
 
     #[tokio::test]

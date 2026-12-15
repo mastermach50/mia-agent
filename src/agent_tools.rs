@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use crate::agent_loop::AgentHandle;
+use crate::{agent_loop::AgentHandle, providers::Message};
 
 mod bg_proc;
 pub mod common;
@@ -43,10 +43,43 @@ pub enum ToolStatus {
 }
 
 /// The session related context passed to the tool
-#[derive(Debug)]
+// #[derive(Debug)]
 pub struct ToolContext<'a> {
     pub handle: &'a AgentHandle,
+    /// Streamed (partial) tool output. Cloned into the output reader task, so it
+    /// is owned and `'static`.
+    on_partial_tool_output: Arc<dyn Fn(String) + Send + Sync>,
+    /// Final tool output. Boxed because it borrows the agent's message history.
+    on_tool_output: Box<dyn FnMut(&Message) + Send + Sync + 'a>,
     pub session_id: &'a str,
+}
+
+impl<'a> ToolContext<'a> {
+    /// Build a context wired to the agent's tool output callbacks.
+    pub fn with_callbacks(
+        handle: &'a AgentHandle,
+        session_id: &'a str,
+        on_partial_tool_output: Arc<dyn Fn(String) + Send + Sync>,
+        on_tool_output: Box<dyn FnMut(&Message) + Send + Sync + 'a>,
+    ) -> Self {
+        Self {
+            handle,
+            on_partial_tool_output,
+            on_tool_output,
+            session_id,
+        }
+    }
+
+    /// Build a context whose callbacks discard all output. Only for tests.
+    #[cfg(test)]
+    pub fn test_ctx(handle: &'a AgentHandle, session_id: &'a str) -> Self {
+        Self {
+            handle,
+            on_partial_tool_output: Arc::new(|_| {}),
+            on_tool_output: Box::new(|_| {}),
+            session_id,
+        }
+    }
 }
 
 /// The permission class of the tool
@@ -88,7 +121,7 @@ pub trait Tool: Send + Sync + std::fmt::Debug {
     /// Execute the tool. Returns (status for the harness, JSON payload for the LLM).
     async fn execute(
         &self,
-        ctx: &ToolContext,
+        ctx: &mut ToolContext,
         args: serde_json::Value,
     ) -> (ToolStatus, serde_json::Value);
 }
@@ -175,7 +208,7 @@ impl ToolRegistry {
     ///
     /// Flow: parse args -> lookup -> permission gate (non-ReadOnly) -> execute.
     pub async fn call(
-        ctx: &ToolContext<'_>,
+        ctx: &mut ToolContext<'_>,
         name: &str,
         args: &str,
     ) -> (ToolStatus, serde_json::Value) {

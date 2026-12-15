@@ -5184,27 +5184,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "markdown-model"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84b8af2dd4208b7afbe328a488039961b2b638c36b0b4311c21626003469a180"
-dependencies = [
- "pulldown-cmark",
-]
-
-[[package]]
-name = "markdown-ratatui"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4f5f4686d293bd15c7106919c9a406cbc20b4225e70438a89156f0f0ab82f4f"
-dependencies = [
- "markdown-model",
- "ratatui-core",
- "unicode-segmentation",
- "unicode-width 0.2.2",
-]
-
-[[package]]
 name = "markup5ever"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5322,7 +5301,6 @@ dependencies = [
  "inquire",
  "itertools 0.14.0",
  "log",
- "markdown-ratatui",
  "os_info",
  "rand 0.10.2",
  "ratatui",

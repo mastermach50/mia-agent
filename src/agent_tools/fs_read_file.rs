@@ -79,7 +79,7 @@ impl Tool for FSReadFile {
     fn availability(&self) -> Result<(), String> {
         Ok(())
     }
-    async fn execute(&self, _ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, _ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let path = match args["path"].as_str() {
             Some(path) => expand_tilde(path),
             None => return err("path argument not found"),
@@ -143,16 +143,13 @@ mod tests {
 
     async fn read(path: &Path, extra: Value) -> (ToolStatus, Value) {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
         let mut object = serde_json::Map::new();
         object.insert("path".to_string(), json!(path.to_string_lossy()));
         if let Value::Object(mut map) = extra {
             object.append(&mut map);
         }
-        FSReadFile.execute(&ctx, Value::Object(object)).await
+        FSReadFile.execute(&mut ctx, Value::Object(object)).await
     }
 
     #[tokio::test]

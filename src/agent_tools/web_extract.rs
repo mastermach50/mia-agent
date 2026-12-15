@@ -53,7 +53,7 @@ impl Tool for WebExtract {
             .map(|_| ())
             .map_err(|_| "TAVILY_API_KEY not found".to_string())
     }
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let url = match args["url"].as_str() {
             Some(url) if !url.trim().is_empty() => url,
             Some(_) => return err("url must not be empty"),
@@ -113,8 +113,7 @@ impl Tool for WebExtract {
             });
         }
 
-        ctx.handle
-            .tool_output(&Message::new_tooloutput_message(&content));
+        (ctx.on_tool_output)(&Message::new_tooloutput_message(&content));
 
         let mut payload = json!({
             "status": "success",
@@ -175,11 +174,8 @@ mod tests {
     #[tokio::test]
     async fn missing_url_is_an_error() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        let (status, payload) = WebExtract.execute(&ctx, json!({})).await;
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        let (status, payload) = WebExtract.execute(&mut ctx, json!({})).await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("url"));
     }
@@ -187,11 +183,8 @@ mod tests {
     #[tokio::test]
     async fn empty_url_is_an_error() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        let (status, payload) = WebExtract.execute(&ctx, json!({ "url": " " })).await;
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        let (status, payload) = WebExtract.execute(&mut ctx, json!({ "url": " " })).await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("empty"));
     }

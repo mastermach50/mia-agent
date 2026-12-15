@@ -66,7 +66,7 @@ impl Tool for BgProc {
     fn availability(&self) -> Result<(), String> {
         Ok(())
     }
-    async fn execute(&self, _ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, _ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let operation = match args["operation"].as_str() {
             Some(op) => op,
             None => return err("operation argument not found"),
@@ -133,10 +133,7 @@ mod tests {
     use crate::agent_loop::AgentHandle;
 
     fn context<'a>(handle: &'a AgentHandle) -> ToolContext<'a> {
-        ToolContext {
-            handle,
-            session_id: "test",
-        }
+        ToolContext::test_ctx(handle, "test")
     }
 
     #[test]
@@ -147,8 +144,10 @@ mod tests {
     #[tokio::test]
     async fn list_works_on_empty_registry() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = context(&handle);
-        let (status, payload) = BgProc.execute(&ctx, json!({ "operation": "list" })).await;
+        let mut ctx = context(&handle);
+        let (status, payload) = BgProc
+            .execute(&mut ctx, json!({ "operation": "list" }))
+            .await;
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["status"], "success");
         assert!(payload["count"].is_number());
@@ -157,8 +156,10 @@ mod tests {
     #[tokio::test]
     async fn output_requires_process_id() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = context(&handle);
-        let (status, payload) = BgProc.execute(&ctx, json!({ "operation": "output" })).await;
+        let mut ctx = context(&handle);
+        let (status, payload) = BgProc
+            .execute(&mut ctx, json!({ "operation": "output" }))
+            .await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert_eq!(payload["status"], "error");
         assert!(payload["reason"].as_str().unwrap().contains("process_id"));
@@ -167,9 +168,12 @@ mod tests {
     #[tokio::test]
     async fn unknown_process_id_is_an_error() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = context(&handle);
+        let mut ctx = context(&handle);
         let (status, payload) = BgProc
-            .execute(&ctx, json!({ "operation": "output", "process_id": 999999 }))
+            .execute(
+                &mut ctx,
+                json!({ "operation": "output", "process_id": 999999 }),
+            )
             .await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("999999"));
@@ -178,9 +182,9 @@ mod tests {
     #[tokio::test]
     async fn invalid_operation_is_an_error() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = context(&handle);
+        let mut ctx = context(&handle);
         let (status, payload) = BgProc
-            .execute(&ctx, json!({ "operation": "explode" }))
+            .execute(&mut ctx, json!({ "operation": "explode" }))
             .await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(

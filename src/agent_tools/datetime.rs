@@ -41,7 +41,7 @@ impl Tool for DateTime {
     fn availability(&self) -> Result<(), String> {
         Ok(())
     }
-    async fn execute(&self, _ctx: &ToolContext, _args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, _ctx: &mut ToolContext, _args: Value) -> (ToolStatus, Value) {
         let now = Local::now();
         ok(json!({
             "status": "success",
@@ -64,11 +64,8 @@ mod tests {
     #[tokio::test]
     async fn returns_rfc2822_and_epoch() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        let (status, payload) = DateTime.execute(&ctx, json!({})).await;
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        let (status, payload) = DateTime.execute(&mut ctx, json!({})).await;
         assert_eq!(status, ToolStatus::Success);
         assert_eq!(payload["status"], "success");
 

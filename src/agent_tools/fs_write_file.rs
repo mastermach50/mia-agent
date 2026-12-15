@@ -67,7 +67,7 @@ impl Tool for FSWriteFile {
     fn availability(&self) -> Result<(), String> {
         Ok(())
     }
-    async fn execute(&self, _ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, _ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let path = match args["path"].as_str() {
             Some(path) => expand_tilde(path),
             None => return err("path argument not found"),
@@ -114,14 +114,11 @@ mod tests {
         let dir = TempDir::new("write_file");
         let path = dir.join("nested/deep/file.txt");
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
 
         let (status, payload) = FSWriteFile
             .execute(
-                &ctx,
+                &mut ctx,
                 json!({ "path": path.to_string_lossy(), "content": "hello" }),
             )
             .await;
@@ -137,14 +134,11 @@ mod tests {
         let path = dir.join("file.txt");
         std::fs::write(&path, "original").unwrap();
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
 
         let (status, payload) = FSWriteFile
             .execute(
-                &ctx,
+                &mut ctx,
                 json!({ "path": path.to_string_lossy(), "content": "new" }),
             )
             .await;
@@ -160,14 +154,11 @@ mod tests {
         let path = dir.join("file.txt");
         std::fs::write(&path, "original").unwrap();
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
 
         let (status, _) = FSWriteFile
             .execute(
-                &ctx,
+                &mut ctx,
                 json!({
                     "path": path.to_string_lossy(),
                     "content": "new",
@@ -184,13 +175,10 @@ mod tests {
         let dir = TempDir::new("write_file_missing");
         let path = dir.join("file.txt");
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
 
         let (status, payload) = FSWriteFile
-            .execute(&ctx, json!({ "path": path.to_string_lossy() }))
+            .execute(&mut ctx, json!({ "path": path.to_string_lossy() }))
             .await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("content"));

@@ -54,7 +54,7 @@ impl Tool for WebSearch {
             .map(|_| ())
             .map_err(|_| "TAVILY_API_KEY not found".to_string())
     }
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let query = match args["query"].as_str() {
             Some(query) if !query.trim().is_empty() => query,
             Some(_) => return err("query must not be empty"),
@@ -115,8 +115,7 @@ impl Tool for WebSearch {
             .filter_map(|result| result["url"].as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        ctx.handle
-            .tool_output(&Message::new_tooloutput_message(&urls));
+        (ctx.on_tool_output)(&Message::new_tooloutput_message(&urls));
 
         ok(json!({
             "status": "success",
@@ -134,11 +133,8 @@ mod tests {
     #[tokio::test]
     async fn missing_query_is_an_error() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        let (status, payload) = WebSearch.execute(&ctx, json!({})).await;
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        let (status, payload) = WebSearch.execute(&mut ctx, json!({})).await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("query"));
     }
@@ -146,11 +142,8 @@ mod tests {
     #[tokio::test]
     async fn empty_query_is_an_error() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        let (status, payload) = WebSearch.execute(&ctx, json!({ "query": "  " })).await;
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        let (status, payload) = WebSearch.execute(&mut ctx, json!({ "query": "  " })).await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("empty"));
     }

@@ -69,7 +69,7 @@ impl Tool for FSSearchDirs {
             .map(|_| ())
             .map_err(|_| "fd not found".to_string())
     }
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let pattern = match args["pattern"].as_str() {
             Some(pattern) => pattern,
             None => return err("pattern argument not found"),
@@ -199,8 +199,7 @@ impl Tool for FSSearchDirs {
         }
         let count = matches.len();
 
-        ctx.handle
-            .tool_output(&Message::new_tooloutput_message(matches.join("\n")));
+        (ctx.on_tool_output)(&Message::new_tooloutput_message(matches.join("\n")));
 
         ok(json!({
             "status": "success",
@@ -224,16 +223,13 @@ mod tests {
 
     async fn search(path: &std::path::Path, extra: Value) -> (ToolStatus, Value) {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
         let mut object = serde_json::Map::new();
         object.insert("path".to_string(), json!(path.to_string_lossy()));
         if let Value::Object(mut map) = extra {
             object.append(&mut map);
         }
-        FSSearchDirs.execute(&ctx, Value::Object(object)).await
+        FSSearchDirs.execute(&mut ctx, Value::Object(object)).await
     }
 
     #[tokio::test]

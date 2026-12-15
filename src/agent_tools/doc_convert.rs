@@ -99,7 +99,7 @@ impl Tool for DocConvert {
             .map(|_| ())
             .map_err(|_| "pandoc not found".to_string())
     }
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let input_path = match args["input_path"].as_str() {
             Some(path) => expand_tilde(path),
             None => return err("input_path argument not found"),
@@ -205,8 +205,7 @@ impl Tool for DocConvert {
             let _ = fs::remove_file(path);
         }
 
-        ctx.handle
-            .tool_output(&Message::new_tooloutput_message(&outcome.output));
+        (ctx.on_tool_output)(&Message::new_tooloutput_message(&outcome.output));
 
         if outcome.cancelled {
             return err("Document conversion cancelled");
@@ -247,11 +246,8 @@ mod tests {
 
     async fn convert(args: Value) -> (ToolStatus, Value) {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        DocConvert.execute(&ctx, args).await
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        DocConvert.execute(&mut ctx, args).await
     }
 
     #[tokio::test]

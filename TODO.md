@@ -3,8 +3,6 @@
 - Mouse selection
 - Improve Permission Prompt
 - Double status bar
-- Markdown rendering
-- Config respecting message renderer
 - Build/Plan mode
 - Prompt history
 - Make output of each tool call appear right after its message

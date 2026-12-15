@@ -161,7 +161,7 @@ impl Tool for DocCreate {
         }
         Ok(())
     }
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let input_format = match args["input_format"].as_str() {
             Some(format @ ("markdown" | "latex" | "typst")) => format,
             Some(_) => {
@@ -255,8 +255,7 @@ impl Tool for DocCreate {
             Err(e) => return err(format!("Failed to run document command: {e}")),
         };
 
-        ctx.handle
-            .tool_output(&Message::new_tooloutput_message(&outcome.output));
+        (ctx.on_tool_output)(&Message::new_tooloutput_message(&outcome.output));
 
         if outcome.cancelled {
             return err("Document creation cancelled");
@@ -300,11 +299,8 @@ mod tests {
 
     async fn create(args: Value) -> (ToolStatus, Value) {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
-        DocCreate.execute(&ctx, args).await
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
+        DocCreate.execute(&mut ctx, args).await
     }
 
     #[tokio::test]

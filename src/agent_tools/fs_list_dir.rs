@@ -52,7 +52,7 @@ impl Tool for FSListDir {
     fn availability(&self) -> Result<(), String> {
         Ok(())
     }
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let path = expand_tilde(args["path"].as_str().unwrap_or("."));
 
         let dir = match fs::read_dir(&path) {
@@ -132,8 +132,7 @@ impl Tool for FSListDir {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        ctx.handle
-            .tool_output(&Message::new_tooloutput_message(&rendered));
+        (ctx.on_tool_output)(&Message::new_tooloutput_message(&rendered));
 
         ok(json!({
             "status": "success",
@@ -189,13 +188,10 @@ mod tests {
         std::fs::create_dir(dir.join("zdir")).unwrap();
         std::fs::write(dir.join("afile.txt"), "hello").unwrap();
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
 
         let (status, payload) = FSListDir
-            .execute(&ctx, json!({ "path": dir.path().to_string_lossy() }))
+            .execute(&mut ctx, json!({ "path": dir.path().to_string_lossy() }))
             .await;
 
         assert_eq!(status, ToolStatus::Success);
@@ -215,13 +211,10 @@ mod tests {
         std::fs::write(dir.join("target.txt"), "x").unwrap();
         std::os::unix::fs::symlink(dir.join("target.txt"), dir.join("link.txt")).unwrap();
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
 
         let (status, payload) = FSListDir
-            .execute(&ctx, json!({ "path": dir.path().to_string_lossy() }))
+            .execute(&mut ctx, json!({ "path": dir.path().to_string_lossy() }))
             .await;
         assert_eq!(status, ToolStatus::Success);
         let entries = payload["entries"].as_array().unwrap();
@@ -237,12 +230,9 @@ mod tests {
         let dir = TempDir::new("list_dir_missing");
         let missing = dir.join("does-not-exist");
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
         let (status, payload) = FSListDir
-            .execute(&ctx, json!({ "path": missing.to_string_lossy() }))
+            .execute(&mut ctx, json!({ "path": missing.to_string_lossy() }))
             .await;
         assert!(matches!(status, ToolStatus::Error(_)));
         assert!(payload["reason"].as_str().unwrap().contains("not found"));

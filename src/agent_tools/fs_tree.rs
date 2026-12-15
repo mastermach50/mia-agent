@@ -70,7 +70,7 @@ impl Tool for FSTree {
             .map(|_| ())
             .map_err(|_| "fd not found".to_string())
     }
-    async fn execute(&self, ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let root = expand_tilde(args["path"].as_str().unwrap_or("."));
         let max_depth = args["max_depth"]
             .as_u64()
@@ -203,8 +203,7 @@ impl Tool for FSTree {
         }
 
         let tree_text = lines.join("\n");
-        ctx.handle
-            .tool_output(&Message::new_tooloutput_message(&tree_text));
+        (ctx.on_tool_output)(&Message::new_tooloutput_message(&tree_text));
 
         ok(json!({
             "status": "success",
@@ -298,16 +297,13 @@ mod tests {
 
     async fn tree(path: &Path, extra: Value) -> (ToolStatus, Value) {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
         let mut object = serde_json::Map::new();
         object.insert("path".to_string(), json!(path.to_string_lossy()));
         if let Value::Object(mut map) = extra {
             object.append(&mut map);
         }
-        FSTree.execute(&ctx, Value::Object(object)).await
+        FSTree.execute(&mut ctx, Value::Object(object)).await
     }
 
     #[tokio::test]

@@ -90,7 +90,9 @@ impl Tool for Memory {
         })
     }
     fn permission(&self) -> PermissionClass {
-        PermissionClass::Write
+        // The agent is allowed to modify it's own memory whenever it wants to
+        // This does not affect any other files so it is considered read-only
+        PermissionClass::ReadOnly
     }
     fn permission_prompt(&self, args: &Value) -> (String, String) {
         let operation = args["operation"].as_str().unwrap_or_default();
@@ -101,7 +103,7 @@ impl Tool for Memory {
     fn availability(&self) -> Result<(), String> {
         Ok(())
     }
-    async fn execute(&self, _ctx: &ToolContext, args: Value) -> (ToolStatus, Value) {
+    async fn execute(&self, _ctx: &mut ToolContext, args: Value) -> (ToolStatus, Value) {
         let memory_type = match args["memory_type"].as_str() {
             Some("user") => "user",
             Some("system") => "system",
@@ -195,13 +197,10 @@ mod tests {
     #[tokio::test]
     async fn rejects_separator_in_content() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
         let (status, payload) = Memory
             .execute(
-                &ctx,
+                &mut ctx,
                 json!({
                     "memory_type": "user",
                     "operation": "insert",
@@ -216,13 +215,10 @@ mod tests {
     #[tokio::test]
     async fn rejects_newlines_in_content() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
         let (status, payload) = Memory
             .execute(
-                &ctx,
+                &mut ctx,
                 json!({
                     "memory_type": "user",
                     "operation": "insert",
@@ -237,14 +233,11 @@ mod tests {
     #[tokio::test]
     async fn rejects_invalid_arguments_before_touching_disk() {
         let (handle, _rx) = AgentHandle::new();
-        let ctx = ToolContext {
-            handle: &handle,
-            session_id: "test",
-        };
+        let mut ctx = ToolContext::test_ctx(&handle, "test");
 
         let (status, payload) = Memory
             .execute(
-                &ctx,
+                &mut ctx,
                 json!({ "memory_type": "global", "operation": "insert", "content": "x" }),
             )
             .await;
@@ -253,7 +246,7 @@ mod tests {
 
         let (status, payload) = Memory
             .execute(
-                &ctx,
+                &mut ctx,
                 json!({ "memory_type": "user", "operation": "append", "content": "x" }),
             )
             .await;
@@ -262,7 +255,7 @@ mod tests {
 
         let (status, payload) = Memory
             .execute(
-                &ctx,
+                &mut ctx,
                 json!({ "memory_type": "user", "operation": "insert", "content": "   " }),
             )
             .await;
