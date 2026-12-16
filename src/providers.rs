@@ -206,7 +206,7 @@ impl History {
     pub fn clean_messages(&self) -> Vec<Message> {
         self.messages
             .iter()
-            .filter(|m| m.role != Role::Harness)
+            .filter(|m| [Role::Assistant, Role::System, Role::User, Role::Tool].contains(&m.role))
             .cloned()
             .collect()
     }

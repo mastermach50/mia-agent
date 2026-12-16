@@ -20,10 +20,10 @@ pub fn get_logo(state: &AppState) -> Vec<Line<'static>> {
 
     let logo = format!(
         "
-    ██┐     ██┐ ██┐   ██┐     Provider  : {provider_name}
-    ████┐ ████│ ██│ ██┌─██┐   Model     : {model_name}
-    ██┌─██┌─██│ ██│ ██████│   Reasoning : {reasoning}
-    ██│ └─┘ ██│ ██│ ██┌─██│   Context   : {context}
+    ██┐     ██┐ ██┐   ██┐     Provider : {provider_name}
+    ████┐ ████│ ██│ ██┌─██┐   Model    : {model_name}:{reasoning}
+    ██┌─██┌─██│ ██│ ██████│   Context  : {context}
+    ██│ └─┘ ██│ ██│ ██┌─██│
     └─┘     └─┘ └─┘ └─┘ └─┘
     "
     );

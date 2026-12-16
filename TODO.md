@@ -1,7 +1,6 @@
 # TUI
 - Commands
 - Mouse selection
-- Improve Permission Prompt
 - Double status bar
 - Build/Plan mode
 - Prompt history
@@ -13,6 +12,7 @@
 - Stateful shell
 
 ## Other
+- Model info store
 - Optional Local/Custom endpoint api key
 - Cost estimation
 - Re implement single prompt command

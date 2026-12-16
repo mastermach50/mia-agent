@@ -7,16 +7,10 @@ use crossterm::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
         Event, KeyCode, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags, MouseEventKind,
         PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-    },
-    execute,
-    terminal::supports_keyboard_enhancement,
+    }, execute, terminal::supports_keyboard_enhancement,
 };
 use ratatui::{
-    Frame,
-    layout::{Constraint, Direction, Layout},
-    style::Stylize,
-    text::Line,
-    widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
+    Frame, buffer::Buffer, layout::{Constraint, Direction, Layout, Rect}, style::{Style, Stylize}, text::{Line, Span}, widgets::{Block, BorderType, Borders, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Widget, Wrap},
 };
 use ratatui_textarea::{TextArea, WrapMode};
 use termimad::MadSkin;
@@ -296,8 +290,10 @@ impl AppState {
             frame.render_widget(&self.input, input_area);
         } else {
             let keys = Line::from(vec![
-                "[y Approve] ".green(),
-                "[n Reject] ".red(),
+                "[y Approve]".on_green().black(),
+                " ".into(),
+                "[n Reject]".on_red().black(),
+                " ".into(),
                 "[Ctrl-c Cancel]".yellow(),
             ]);
             frame.render_widget(keys, input_area);
@@ -388,30 +384,34 @@ impl AppState {
     fn render_permission_prompt(&self) -> Vec<Line<'static>> {
         let mut output: Vec<Line<'static>> = Vec::new();
 
-        let chat_width = self.chat_width();
+        let width = self.chat_width();
         if let Some(permission_request) = &self.permission_request {
-            output.push(Line::from(
-                format!("{:<chat_width$}", " Permission Request")
-                    .on_yellow()
-                    .bold()
-                    .black(),
-            ));
-            output.push(Line::from(
-                format!("{:<chat_width$}", permission_request.header)
-                    .on_yellow()
-                    .bold()
-                    .black(),
-            ));
+            let title = format!(" {} ", permission_request.header).reset().bold();
+            let paragraph = Paragraph::new(permission_request.content.clone())
+                .wrap(Wrap { trim: false })
+                .block(
+                    Block::bordered()
+                        .border_type(BorderType::Double)
+                        .title_top(title.clone())
+                        .title_bottom(title)
+                        .border_style(Style::new().yellow())
+                        .padding(Padding::horizontal(1))
+                );
+            let height = paragraph.line_count(width as u16);
+            let area = Rect::new(0, 0, width as u16, height as u16);
+            let mut buf = Buffer::empty(area);
+            paragraph.render(area, &mut buf);
 
-            for chunk in split_by_width(&permission_request.content, chat_width - 2) {
-                output.push(Line::from(vec![" ".on_yellow(), " ".into(), chunk.into()]));
-            }
-            output.push(Line::from(
-                format!("{:<chat_width$}", " Permission Request")
-                    .on_yellow()
-                    .bold()
-                    .black(),
-            ));
+            output = buf
+                .content
+                .chunks(width as usize)
+                .map(|row| {
+                    row.iter()
+                        .map(|c| Span::styled(c.symbol().to_owned(), c.style()))
+                        .collect::<Vec<_>>()
+                        .into()
+                })
+                .collect();
         }
 
         output
