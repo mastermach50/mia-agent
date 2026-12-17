@@ -1,10 +1,12 @@
 #![feature(file_buffered)]
 
-use anyhow::{Context, Ok, Result};
+use std::fs::{self, File};
+
+use anyhow::{Context, Result};
 use clap::Parser;
+use crossterm::style::Stylize;
 use env_logger::Env;
 use tabled::{Table, settings::Style};
-use termimad::crossterm::style::Stylize;
 
 mod agent_loop;
 mod agent_tools;
@@ -45,20 +47,54 @@ async fn main() -> Result<()> {
     ToolRegistry::init();
 
     match cli.sub_command {
-        Some(cli::SubCommands::Model { sub_command }) => match sub_command {
-            Some(cli::ModelSubCommands::List(_args)) => {
-                todo!()
+        Some(cli::SubCommands::Memory { sub_command }) => match sub_command {
+            cli::MemorySubCommands::Show => {
+                let user_memory = fs::read_to_string(AppConfig::tree().user_memory_file)
+                    .context("Failed to read user memory file")?
+                    .lines()
+                    .filter(|&f| f != "§")
+                    .map(|l| "- ".to_owned() + l)
+                    .collect::<Vec<String>>()
+                    .join("\n");
+                let system_memory = fs::read_to_string(AppConfig::tree().system_memory_file)
+                    .context("Failed to read system memory file")?
+                    .lines()
+                    .filter(|&f| f != "§")
+                    .map(|l| "- ".to_owned() + l)
+                    .collect::<Vec<String>>()
+                    .join("\n");
+
+                println!("User Memory\n---");
+                println!("{user_memory}");
+                println!();
+                println!("System Memory\n---");
+                println!("{system_memory}");
             }
-            Some(cli::ModelSubCommands::Show) => {
-                println!("Model     : {}", AppConfig::config().model.name);
-                println!("Reasoning : {}", AppConfig::config().model.reasoning);
-            }
-            None => {
-                println!("No subcommand provided. Use --help for usage.");
+            cli::MemorySubCommands::Clear => {
+                let clear = inquire::Confirm::new("Clear both user and system memory?")
+                    .with_default(false)
+                    .prompt()?;
+                if clear {
+                    File::create(AppConfig::tree().user_memory_file)?;
+                    File::create(AppConfig::tree().system_memory_file)?;
+                    println!("User and system memory cleared");
+                }
             }
         },
+        // Some(cli::SubCommands::Model { sub_command }) => match sub_command {
+        //     Some(cli::ModelSubCommands::List(_args)) => {
+        //         todo!()
+        //     }
+        //     Some(cli::ModelSubCommands::Show) => {
+        //         println!("Model     : {}", AppConfig::config().model.name);
+        //         println!("Reasoning : {}", AppConfig::config().model.reasoning);
+        //     }
+        //     None => {
+        //         println!("No subcommand provided. Use --help for usage.");
+        //     }
+        // },
         Some(cli::SubCommands::Session { sub_command }) => match sub_command {
-            Some(cli::SessionSubCommands::List) => {
+            cli::SessionSubCommands::List => {
                 let sessions = list_sessions(true)?;
                 if sessions.is_empty() {
                     println!("No sessions found.");
@@ -67,7 +103,7 @@ async fn main() -> Result<()> {
                     println!("{}", table.build().with(Style::rounded()));
                 }
             }
-            Some(cli::SessionSubCommands::Clear) => {
+            cli::SessionSubCommands::Clear => {
                 let clear = inquire::Confirm::new("Clear all sessions?")
                     .with_default(false)
                     .prompt()?;
@@ -83,12 +119,25 @@ async fn main() -> Result<()> {
                     println!("All sessions cleared.");
                 }
             }
-            None => {
-                println!("No subcommand provided. Use --help for usage.");
-            }
         },
-        Some(cli::SubCommands::Setup(_args)) => {
-            todo!()
+        // Some(cli::SubCommands::Setup(_args)) => {
+        //     todo!()
+        // }
+        Some(cli::SubCommands::TerminalCheck) => {
+            let keyboard_enhancements = crossterm::terminal::supports_keyboard_enhancement()?;
+            println!(
+                "Keyboard Enhancements: {}",
+                if keyboard_enhancements {
+                    "yes".green()
+                } else {
+                    "no".red()
+                }
+            );
+            println!(
+                "NerdFont: {}{}",
+                " ".green(),
+                "(is a green check visible?)".italic().dark_grey()
+            );
         }
         Some(cli::SubCommands::Tools) => {
             println!("Available Tools:");
