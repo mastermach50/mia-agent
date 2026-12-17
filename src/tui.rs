@@ -16,7 +16,7 @@ use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Style, Stylize},
-    text::{Line, Span},
+    text::{Line, Span, Text},
     widgets::{
         Block, BorderType, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
         Widget, Wrap,
@@ -29,7 +29,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
     agent_loop::{AgentEvent, AgentHandle, PermissionRequest},
-    agent_tools::{PermissionClass, ToolRegistry},
+    agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry},
     config::AppConfig,
     providers::{Message, ProviderRegistry, Role, Status},
     sessions::Session,
@@ -43,6 +43,7 @@ use crate::{
 
 mod commands;
 mod logo;
+mod shell_highlight;
 mod splash_screen;
 mod statusbar;
 
@@ -406,17 +407,24 @@ impl AppState {
 
         let width = self.chat_width();
         if let Some(permission_request) = &self.permission_request {
-            let title = format!(" {} ", permission_request.permission_prompt.header).reset().bold();
-            let paragraph = Paragraph::new(permission_request.permission_prompt.content.clone())
-                .wrap(Wrap { trim: false })
-                .block(
-                    Block::bordered()
-                        .border_type(BorderType::Double)
-                        .title_top(title.clone())
-                        .title_bottom(title)
-                        .border_style(Style::new().yellow())
-                        .padding(Padding::horizontal(1)),
-                );
+            let prompt = &permission_request.permission_prompt;
+            let title = format!(" {} ", prompt.header).reset().bold();
+            let content: Text<'static> = match prompt.content_type {
+                PermissionPromptContentType::Command => {
+                    Text::from(shell_highlight::highlight_shell_commands(&prompt.content))
+                }
+                PermissionPromptContentType::Code | PermissionPromptContentType::Text => {
+                    Text::from(prompt.content.clone())
+                }
+            };
+            let paragraph = Paragraph::new(content).wrap(Wrap { trim: false }).block(
+                Block::bordered()
+                    .border_type(BorderType::Double)
+                    .title_top(title.clone())
+                    .title_bottom(title)
+                    .border_style(Style::new().yellow())
+                    .padding(Padding::horizontal(1)),
+            );
             let height = paragraph.line_count(width as u16);
             let area = Rect::new(0, 0, width as u16, height as u16);
             let mut buf = Buffer::empty(area);
@@ -625,6 +633,7 @@ impl AppState {
         self.permission_request = None;
         self.rendered_permission_prompt = None;
         self.input.set_placeholder_text(PLACEHOLDER);
+        self.redraw = true;
         self.status.clear();
         self.session.save()
     }
@@ -636,6 +645,7 @@ impl AppState {
         }
         self.rendered_permission_prompt = None;
         self.permission_request = None;
+        self.redraw = true;
     }
 
     fn recalculate_scroll_offset(&mut self) {

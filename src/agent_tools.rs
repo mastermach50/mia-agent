@@ -103,6 +103,7 @@ impl PermissionClass {
     ];
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionPromptContentType {
     Code,
     Command,
