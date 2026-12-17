@@ -7,10 +7,20 @@ use crossterm::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
         Event, KeyCode, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags, MouseEventKind,
         PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-    }, execute, terminal::supports_keyboard_enhancement,
+    },
+    execute,
+    terminal::supports_keyboard_enhancement,
 };
 use ratatui::{
-    Frame, buffer::Buffer, layout::{Constraint, Direction, Layout, Rect}, style::{Style, Stylize}, text::{Line, Span}, widgets::{Block, BorderType, Borders, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Widget, Wrap},
+    Frame,
+    buffer::Buffer,
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Style, Stylize},
+    text::{Line, Span},
+    widgets::{
+        Block, BorderType, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+        Widget, Wrap,
+    },
 };
 use ratatui_textarea::{TextArea, WrapMode};
 use termimad::MadSkin;
@@ -27,10 +37,11 @@ use crate::{
     tui::{
         logo::get_logo,
         splash_screen::draw_splash_screen,
-        statusbar::{SPINNER_FRAMES, create_statusbar},
+        statusbar::{SPINNER_FRAMES, create_bottom_statusbar, create_top_statusbar},
     },
 };
 
+mod commands;
 mod logo;
 mod splash_screen;
 mod statusbar;
@@ -83,12 +94,7 @@ pub async fn run(start_type: StartType) -> Result<()> {
 
     match start_type {
         StartType::New => {
-            state.session = Session::new("user", "tui", "tui");
-            state
-                .session
-                .history
-                .set_system_prompt(tui_system_prompt(None)?);
-            state.rendered_messages.push(get_logo(&state));
+            state.reset_tui()?;
             state.send_harness_message("New session creted")?;
         }
         StartType::Last => {
@@ -102,34 +108,26 @@ pub async fn run(start_type: StartType) -> Result<()> {
                     state.send_harness_message("Loaded last session")?;
                 }
                 Err(_) => {
-                    state.session = Session::new("user", "tui", "tui");
-                    state
-                        .session
-                        .history
-                        .set_system_prompt(tui_system_prompt(None)?);
-                    state.rendered_messages.push(get_logo(&state));
+                    state.reset_tui()?;
                     state.send_harness_message("No previous session found")?;
                     state.send_harness_message("New session created")?;
                 }
             };
         }
-        StartType::Resume(id) => match Session::load(&id) {
-            Ok(session) => {
-                state.session = session;
-                state.re_render_messages()?;
-                if let Some(title) = &state.session.title {
-                    execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;
+        StartType::Resume(id) => {
+            let id = Session::resolve_id(&id)?;
+            match Session::load(&id) {
+                Ok(session) => {
+                    state.session = session;
+                    state.re_render_messages()?;
+                    if let Some(title) = &state.session.title {
+                        execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;
+                    }
+                    state.send_harness_message(&format!("Loaded session: {}", id))?;
                 }
-                state.send_harness_message(&format!("Loaded session: {}", id))?;
+                Err(e) => bail!(e),
             }
-            Err(e) => {
-                if !Session::exists(&id) {
-                    bail!("The given session id does not exist");
-                } else {
-                    bail!(e);
-                }
-            }
-        },
+        }
     }
 
     while !state.exit {
@@ -168,6 +166,7 @@ struct AppState {
     /// (width, height)
     term_size: (u16, u16),
 
+    plan_mode: bool,
     session: Session,
     context: u64,
     agent_handle: AgentHandle,
@@ -210,6 +209,7 @@ impl AppState {
             exit: false,
             redraw: false,
             term_size,
+            plan_mode: false,
             session: Session::default(),
             context: 0,
             agent_handle,
@@ -241,8 +241,9 @@ impl AppState {
         let chunks = Layout::default()
             .constraints([
                 Constraint::Min(3),                             // Chat
-                Constraint::Length(1),                          // Statusbar
+                Constraint::Length(1),                          // Statusbar Top
                 Constraint::Length(self.input_height() as u16), // Input
+                Constraint::Length(1),                          // Statusbar Bottom
             ])
             .split(area);
 
@@ -254,8 +255,9 @@ impl AppState {
         let chat_area = chat_chunks[0];
         let scrollbar_area = chat_chunks[1];
 
-        let statusbar_area = chunks[1];
+        let top_statusbar_area = chunks[1];
         let input_area = chunks[2];
+        let bottom_statusbar_area = chunks[3];
 
         // Chat
         let visible: Vec<Line> = self
@@ -281,9 +283,9 @@ impl AppState {
             &mut scrollbar_state,
         );
 
-        // Statusbar
-        let statusbar = create_statusbar(self);
-        frame.render_widget(statusbar, statusbar_area);
+        // Top Statusbar
+        let statusbar = create_top_statusbar(self);
+        frame.render_widget(statusbar, top_statusbar_area);
 
         // Input Area
         if self.permission_request.is_none() {
@@ -298,6 +300,10 @@ impl AppState {
             ]);
             frame.render_widget(keys, input_area);
         }
+
+        // Bottom Statusbar
+        let statusbar = create_bottom_statusbar(self);
+        frame.render_widget(statusbar, bottom_statusbar_area);
     }
 
     fn recalc(&mut self) {
@@ -324,6 +330,13 @@ impl AppState {
 
     fn submit(&mut self) -> Result<()> {
         if self.input.is_empty() {
+            return Ok(());
+        }
+
+        if let Some(command) = commands::is_command(&self.input) {
+            commands::execute_command(self, command)?;
+            self.input.clear();
+            self.input.set_style(Style::default());
             return Ok(());
         }
 
@@ -395,7 +408,7 @@ impl AppState {
                         .title_top(title.clone())
                         .title_bottom(title)
                         .border_style(Style::new().yellow())
-                        .padding(Padding::horizontal(1))
+                        .padding(Padding::horizontal(1)),
                 );
             let height = paragraph.line_count(width as u16);
             let area = Rect::new(0, 0, width as u16, height as u16);
@@ -425,6 +438,9 @@ impl AppState {
             Role::Harness => "Harness".light_blue(),
             Role::User => AppConfig::config().tui.username.green(),
             Role::ToolOutput => {
+                if !AppConfig::config().tui.show_tool_output {
+                    return Vec::new();
+                }
                 return split_by_width(&msg.content.clone().unwrap_or_default(), self.chat_width())
                     .into_iter()
                     .map(Line::from)
@@ -542,6 +558,57 @@ impl AppState {
         (self.term_size.0 as usize).saturating_sub(1).max(1)
     }
 
+    /// Resets the TUI back to a clean slate with a fresh session.
+    ///
+    /// Cancels any in-flight turn, detaches from the old agent, creates a
+    /// new session with a fresh system prompt, and resets all render, usage,
+    /// scroll and input state.
+    fn reset_tui(&mut self) -> Result<()> {
+        // Cancel any in-flight turn and persist the outgoing session
+        self.agent_handle.cancel.cancel();
+        if !self.session.id.is_empty() {
+            self.session.save()?;
+        }
+
+        // Detach from the old agent; replacing the receiver drops any
+        // buffered events from the previous turn
+        let (agent_handle, agent_event_rx) = AgentHandle::new();
+        self.agent_handle = agent_handle;
+        self.agent_event_rx = agent_event_rx;
+
+        // Start a new session with a fresh system prompt
+        self.session = Session::new("user", "tui", "tui");
+        self.session
+            .history
+            .set_system_prompt(tui_system_prompt(None)?);
+
+        // Reset transcript and in-progress render state
+        self.rendered_messages.clear();
+        self.partial_message = None;
+        self.rendered_partial_message = None;
+        self.partial_tool_output = None;
+        self.rendered_partial_tool_output = None;
+        self.permission_request = None;
+        self.rendered_permission_prompt = None;
+        self.rendered_messages.push(get_logo(self));
+
+        // Reset usage counters and scroll position
+        self.prompt_tokens = 0;
+        self.completion_tokens = 0;
+        self.total_tokens = 0;
+        self.scroll_offset = 0;
+        self.auto_scroll = true;
+
+        // Reset status, spinner and input
+        self.status = Status::Empty;
+        self.spinner_idx = 0;
+        self.input.clear();
+        self.input.set_style(Style::default());
+        self.input.set_placeholder_text(PLACEHOLDER);
+
+        Ok(())
+    }
+
     fn cancel_turn(&mut self) -> Result<()> {
         self.agent_handle.cancel.cancel();
         self.partial_message = None;
@@ -553,6 +620,15 @@ impl AppState {
         self.input.set_placeholder_text(PLACEHOLDER);
         self.status.clear();
         self.session.save()
+    }
+
+    fn respond_permission(&mut self, approved: bool) {
+        if let Some(request) = self.permission_request.take() {
+            // The agent may already be gone, so don't unwrap
+            let _ = request.response.send(approved);
+        }
+        self.rendered_permission_prompt = None;
+        self.permission_request = None;
     }
 
     fn recalculate_scroll_offset(&mut self) {
@@ -696,92 +772,74 @@ impl AppState {
         if event::poll(timeout)? {
             match event::read()? {
                 Event::Key(key_event) if key_event.kind != KeyEventKind::Release => {
-                    let mut consumed = false;
+                    let pending = self.permission_request.is_some();
+                    match (key_event.modifiers, key_event.code) {
+                        // Permission Request
+                        (KeyModifiers::NONE, KeyCode::Char('y')) if pending => {
+                            self.respond_permission(true)
+                        }
+                        (KeyModifiers::NONE, KeyCode::Char('n')) if pending => {
+                            self.respond_permission(false)
+                        }
 
-                    if self.permission_request.is_some() {
-                        match key_event.code {
-                            KeyCode::Char('y') => {
-                                if let Some(permission_request) = self.permission_request.take() {
-                                    permission_request.response.send(true).unwrap();
-                                }
-                                self.permission_request = None;
-                                self.rendered_permission_prompt = None;
-                                consumed = true;
-                            }
-                            KeyCode::Char('n') => {
-                                if let Some(permission_request) = self.permission_request.take() {
-                                    permission_request.response.send(false).unwrap();
-                                }
-                                self.permission_request = None;
-                                self.rendered_permission_prompt = None;
-                                consumed = true;
-                            }
-                            _ => {}
-                        }
-                    }
+                        // Toggles
+                        (KeyModifiers::ALT, KeyCode::Char('y')) => self.yolo = !self.yolo,
+                        (KeyModifiers::ALT, KeyCode::Char('p')) => self.plan_mode = !self.plan_mode,
 
-                    if consumed {
-                        return Ok(());
-                    }
-
-                    match key_event.code {
-                        KeyCode::F(5) => {
-                            self.redraw = true;
-                            consumed = true;
-                        }
-                        KeyCode::Enter => {
-                            if key_event.modifiers.is_empty() {
-                                self.submit()?;
-                            }
-
-                            if key_event.modifiers.contains(KeyModifiers::ALT)
-                                || key_event.modifiers.contains(KeyModifiers::SHIFT)
-                            {
-                                self.input.insert_newline();
-                            }
-                            consumed = true;
-                        }
-                        KeyCode::End => {
-                            self.scroll_offset = self.max_scroll();
-                            self.auto_scroll = true;
-                        }
-                        KeyCode::Home => {
-                            self.scroll_offset = 0;
-                            self.auto_scroll = false;
-                        }
-                        KeyCode::PageDown => {
-                            let max_scroll = self.max_scroll();
-                            let viewport_height = self.viewport_height();
-                            self.scroll_offset =
-                                (self.scroll_offset + viewport_height).min(max_scroll);
-                            if self.scroll_offset >= max_scroll {
-                                self.auto_scroll = true;
-                            }
-                        }
-                        KeyCode::PageUp => {
-                            self.auto_scroll = false;
-                            let viewport_height = self.viewport_height();
-                            self.scroll_offset = self.scroll_offset.saturating_sub(viewport_height)
-                        }
-                        KeyCode::Char('c') if key_event.modifiers == KeyModifiers::CONTROL => {
+                        // Stop / Exit
+                        (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
                             if self.status.is_empty() {
                                 self.exit = true;
                             } else {
                                 self.cancel_turn()?;
                             }
-                            consumed = true;
                         }
-                        KeyCode::Char('y') if key_event.modifiers.contains(KeyModifiers::ALT) => {
-                            self.yolo = !self.yolo;
-                            consumed = true;
-                        }
-                        _ => {}
-                    }
 
-                    if !consumed {
-                        self.input.input(key_event);
+                        // Redraw
+                        (KeyModifiers::NONE, KeyCode::F(5)) => self.redraw = true,
+
+                        // Scrolling
+                        (KeyModifiers::NONE, KeyCode::Home) => {
+                            self.scroll_offset = 0;
+                            self.auto_scroll = false;
+                        }
+                        (KeyModifiers::NONE, KeyCode::End) => {
+                            self.scroll_offset = self.max_scroll();
+                            self.auto_scroll = true;
+                        }
+                        (KeyModifiers::NONE, KeyCode::PageUp) => {
+                            self.scroll_offset =
+                                self.scroll_offset.saturating_sub(self.viewport_height());
+                            self.auto_scroll = false;
+                        }
+                        (KeyModifiers::NONE, KeyCode::PageDown) => {
+                            let max = self.max_scroll();
+                            self.scroll_offset =
+                                (self.scroll_offset + self.viewport_height()).min(max);
+                            if self.scroll_offset >= max {
+                                self.auto_scroll = true;
+                            }
+                        }
+
+                        // During permission prompt don't send keys to input
+                        _ if pending => {}
+
+                        // Input
+                        (KeyModifiers::NONE, KeyCode::Enter) => self.submit()?,
+                        (KeyModifiers::SHIFT | KeyModifiers::ALT, KeyCode::Enter) => {
+                            self.input.insert_newline()
+                        }
+                        _ => {
+                            self.input.input(key_event);
+                            if commands::is_command(&self.input).is_some() {
+                                self.input.set_style(Style::new().green());
+                            } else {
+                                self.input.set_style(Style::default());
+                            }
+                        }
                     }
                 }
+
                 Event::Mouse(mouse_event) => match mouse_event.kind {
                     MouseEventKind::ScrollUp => {
                         self.auto_scroll = false;
@@ -796,6 +854,7 @@ impl AppState {
                     }
                     _ => {}
                 },
+
                 Event::Paste(text) => {
                     self.input.insert_str(&text);
                 }
@@ -803,6 +862,7 @@ impl AppState {
                     self.term_size = (width, height);
                     self.re_render_messages()?;
                 }
+
                 _ => {}
             }
         }

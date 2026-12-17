@@ -36,6 +36,7 @@
       devShells."${system}".default = mia.overrideAttrs (old: {
         nativeBuildInputs = old.nativeBuildInputs ++ mia.runtimeDeps;
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath mia.runtimeLibs;
+        MIA_LOG = "off,warn";
       });
     };
 }

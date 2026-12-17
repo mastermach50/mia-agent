@@ -8,11 +8,11 @@ use crate::{config::AppConfig, tui::AppState};
 
 pub const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-pub fn create_statusbar(state: &AppState) -> Block<'static> {
+pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
     let border_type = if state.auto_scroll {
-        BorderType::Plain
+        BorderType::Thick
     } else {
-        BorderType::LightDoubleDashed
+        BorderType::HeavyDoubleDashed
     };
 
     let mut statusbar = Block::new().border_type(border_type).borders(Borders::TOP);
@@ -63,6 +63,26 @@ pub fn create_statusbar(state: &AppState) -> Block<'static> {
             .right_aligned(),
         );
     }
+
+    statusbar
+}
+
+pub fn create_bottom_statusbar(state: &AppState) -> Block<'static> {
+    let mut statusbar = Block::new()
+        .border_type(BorderType::Thick)
+        .borders(Borders::TOP);
+
+    let mode = if state.plan_mode {
+        " Plan ".black().on_blue()
+    } else {
+        " Build ".black().on_yellow()
+    };
+
+    let cwd = std::env::current_dir()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    statusbar = statusbar.title(vec![mode, " ".into(), Span::from(cwd).green()]);
 
     let provider = AppConfig::config().model.provider;
     let model = AppConfig::config().model.name;

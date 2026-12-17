@@ -35,7 +35,7 @@ impl Default for ModelConfig {
         Self {
             provider: "".to_string(),
             name: "".to_string(),
-            reasoning: "medium".to_string(),
+            reasoning: "".to_string(),
         }
     }
 }
@@ -56,6 +56,7 @@ pub struct TuiConfig {
     pub username: String,
     pub max_history: usize,
     pub show_reasoning: bool,
+    pub show_tool_output: bool,
     pub render_markdown: bool,
     pub streaming: bool,
 }
@@ -66,6 +67,7 @@ impl Default for TuiConfig {
             username: "user".to_string(),
             max_history: 1000,
             show_reasoning: true,
+            show_tool_output: true,
             render_markdown: true,
             streaming: true,
         }

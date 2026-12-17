@@ -28,7 +28,7 @@ use crate::{providers::ProviderRegistry, sessions::list_sessions};
 #[tokio::main]
 async fn main() -> Result<()> {
     // Setup logging
-    let env = Env::new().filter_or("MIA_LOG", "off,mia_agent=warn");
+    let env = Env::new().filter_or("MIA_LOG", "off,mia_agent=error");
     env_logger::init_from_env(env);
 
     // Parse CLI args

@@ -32,7 +32,7 @@ pub struct Session {
 pub struct PartialSession {
     #[tabled(skip)]
     pub version: String,
-    #[tabled(rename = "ID")]
+    #[tabled(rename = "ID", display = "format_id")]
     pub id: String,
     #[tabled(rename = "Title")]
     pub title: String,
@@ -133,6 +133,29 @@ impl Session {
             .exists()
     }
 
+    /// Resolve a session id given either the full id or the last
+    /// hyphen-separated segment of it (as displayed by `mia session list`).
+    pub fn resolve_id(id: &str) -> Result<String> {
+        if Self::exists(id) {
+            return Ok(id.to_owned());
+        }
+
+        let matches: Vec<String> = list_sessions(false)?
+            .into_iter()
+            .filter(|s| s.id.rsplit('-').next() == Some(id))
+            .map(|s| s.id)
+            .collect();
+
+        match matches.as_slice() {
+            [] => anyhow::bail!("The given session id does not exist"),
+            [id] => Ok(id.clone()),
+            _ => anyhow::bail!(
+                "The given session id is ambiguous; matches: {}",
+                matches.join(", ")
+            ),
+        }
+    }
+
     pub fn spawn_title_generation(&self, tx: UnboundedSender<AgentEvent>) {
         let Some(first_prompt) = self
             .history
@@ -203,6 +226,13 @@ pub fn list_sessions(keep_invalid: bool) -> Result<Vec<PartialSession>> {
     }
 
     Ok(sessions)
+}
+
+fn format_id(id: &str) -> String {
+    if id.starts_with("INVALID SESSION: ") {
+        return id.to_string();
+    }
+    id.rsplit('-').next().unwrap_or(id).to_string()
 }
 
 fn format_time(dt: &DateTime<Local>) -> String {
