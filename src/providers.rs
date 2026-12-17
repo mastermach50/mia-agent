@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
+use crate::agent_tools::PermissionClass;
 use crate::config::AppConfig;
 
 mod openai_compat;
@@ -277,6 +278,9 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     /// Get the details of a single model
     async fn model(&self, id: &str) -> Result<Option<Model>>;
     /// Get the chat completion.
+    ///
+    /// `tools` lists the permission classes of the tools that may be supplied
+    /// in the schema; an empty slice disables tools entirely.
     #[allow(clippy::too_many_arguments)] // OOF
     async fn completion(
         &self,
@@ -285,7 +289,7 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
         history: &History,
         session_id: &str,
         stream: bool,
-        tools: bool,
+        tools: &[PermissionClass],
         cancel: &CancellationToken,
         on_status_update: &dyn StatusCallback,
         on_partial_message: &dyn PartialMessageCallback,

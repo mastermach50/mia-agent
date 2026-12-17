@@ -23,7 +23,7 @@ use cli::Cli;
 use config::AppConfig;
 use log::info;
 
-use crate::{providers::ProviderRegistry, sessions::list_sessions};
+use crate::{agent_tools::PermissionClass, providers::ProviderRegistry, sessions::list_sessions};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -141,10 +141,17 @@ async fn main() -> Result<()> {
         }
         Some(cli::SubCommands::Tools) => {
             println!("Available Tools:");
-            for (tool_name, is_available, reason) in ToolRegistry::tools_status() {
+            println!("{} | {} | {}", "r - ReadOnly".green(), "w - Write".yellow(), "x - Execute".red());
+            for (tool_name, permission, is_available, reason) in ToolRegistry::tools_status() {
+                let permission = match permission {
+                    PermissionClass::ReadOnly => "r".green(),
+                    PermissionClass::Write => "w".yellow(),
+                    PermissionClass::Execute => "x".red(),
+                };
                 println!(
-                    "{} {:15} {} {}",
-                    ToolRegistry::tool_icon(&tool_name),
+                    "{} {} {:15} {} {}",
+                    permission,
+                    ToolRegistry::tool_icon(&tool_name).blue(),
                     tool_name,
                     if is_available {
                         "✔".green()

@@ -94,6 +94,15 @@ pub enum PermissionClass {
     Execute,
 }
 
+impl PermissionClass {
+    /// Every permission class, in order of increasing privilege.
+    pub const ALL: &[PermissionClass] = &[
+        PermissionClass::ReadOnly,
+        PermissionClass::Write,
+        PermissionClass::Execute,
+    ];
+}
+
 /// The tool trait
 ///
 /// This must be implemented by all tools
@@ -192,12 +201,17 @@ impl ToolRegistry {
         );
     }
 
-    /// Full tool schema sent to the API. Only `enabled && available` tools are included;
-    /// availability is probed live on every call.
-    pub fn schema() -> serde_json::Value {
+    /// Tool schema sent to the API, restricted to tools whose permission class
+    /// is in `allowed_permissions`. Only `enabled && available` tools are
+    /// included; availability is probed live on every call.
+    pub fn schema(allowed_permissions: &[PermissionClass]) -> serde_json::Value {
         let schema_list = Self::global()
             .values()
-            .filter(|entry| entry.is_enabled && entry.tool.availability().is_ok())
+            .filter(|entry| {
+                entry.is_enabled
+                    && allowed_permissions.contains(&entry.tool.permission())
+                    && entry.tool.availability().is_ok()
+            })
             .map(|entry| entry.tool.schema())
             .collect::<Vec<serde_json::Value>>();
         trace!("Tools Schema: {}", json!(&schema_list));
@@ -276,7 +290,7 @@ impl ToolRegistry {
     }
 
     /// Status of all tools: (tool_name, is_available, reason). Probes availability live.
-    pub fn tools_status() -> Vec<(String, bool, String)> {
+    pub fn tools_status() -> Vec<(String, PermissionClass, bool, String)> {
         let mut status = Self::global()
             .iter()
             .map(|(tool_name, entry)| {
@@ -284,7 +298,7 @@ impl ToolRegistry {
                     Ok(()) => (true, String::new()),
                     Err(reason) => (false, reason),
                 };
-                (tool_name.clone(), is_available, reason)
+                (tool_name.clone(), entry.tool.permission(), is_available, reason)
             })
             .collect::<Vec<_>>();
         status.sort_by(|a, b| a.0.cmp(&b.0));

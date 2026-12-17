@@ -29,7 +29,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
     agent_loop::{AgentEvent, AgentHandle, PermissionRequest},
-    agent_tools::ToolRegistry,
+    agent_tools::{PermissionClass, ToolRegistry},
     config::AppConfig,
     providers::{Message, ProviderRegistry, Role, Status},
     sessions::Session,
@@ -370,10 +370,17 @@ impl AppState {
         let history = self.session.history.clone();
         let session_id = self.session.get_extended_session_id();
         let stream = AppConfig::config().tui.streaming;
+        let tools: &'static [PermissionClass] = if self.plan_mode {
+            // Plan mode only allows read-only tools in the schema
+            &[PermissionClass::ReadOnly]
+        } else {
+            PermissionClass::ALL
+        };
         let handle = self.agent_handle.clone();
         let tx = handle.tx.clone();
         tokio::spawn(async move {
-            if let Err(e) = crate::agent_loop::run_agent(history, &session_id, stream, handle).await
+            if let Err(e) =
+                crate::agent_loop::run_agent(history, &session_id, stream, tools, handle).await
             {
                 let _ = tx.send(AgentEvent::HarnessMessage(format!("Agent error: {e:#}")));
                 let _ = tx.send(AgentEvent::AssistantStatusUpdate(Status::Empty));
@@ -546,8 +553,8 @@ impl AppState {
     }
 
     fn viewport_height(&self) -> usize {
-        // statusbar (1) + input
-        (self.term_size.1 as usize).saturating_sub(self.input_height() + 1)
+        // statusbar top (1) + input + statusbar bottom (1)
+        (self.term_size.1 as usize).saturating_sub(self.input_height() + 2)
     }
 
     fn max_scroll(&self) -> usize {

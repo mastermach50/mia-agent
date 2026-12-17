@@ -8,7 +8,7 @@ use tokio::sync::oneshot;
 use tokio::time::{interval, sleep};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent_tools::{ToolContext, ToolRegistry, ToolStatus};
+use crate::agent_tools::{PermissionClass, ToolContext, ToolRegistry, ToolStatus};
 use crate::config::AppConfig;
 use crate::providers::{Completion, History, Message, PartialMessage, ProviderRegistry, Status};
 
@@ -138,11 +138,13 @@ impl AgentHandle {
 const MAX_TRIES: u32 = 10;
 
 /// Takes in a message history that includes the next prompt from the user and returns
-/// a new history that includes the assistant's response and any tools calls processed
+/// a new history that includes the assistant's response and any tools calls processed.
+/// `tools` lists the permission classes of tools offered to the model for this run.
 pub async fn run_agent(
     history: History,
     session_id: &str,
     stream: bool,
+    tools: &[PermissionClass],
     handle: AgentHandle,
 ) -> Result<()> {
     // Make history mutable
@@ -189,7 +191,7 @@ pub async fn run_agent(
                     &history,
                     session_id,
                     stream,
-                    true,
+                    tools,
                     &handle.cancel,
                     &|status: Status| handle.assistant_status_update(status),
                     &|msg: PartialMessage| handle.partial_assistant_msg(msg),

@@ -23,7 +23,7 @@ use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_loop::{AgentEvent, AgentHandle, PermissionRequest, run_agent};
-use crate::agent_tools::ToolRegistry;
+use crate::agent_tools::{PermissionClass, ToolRegistry};
 use crate::config::AppConfig;
 use crate::providers::{Message, Role, Status};
 use crate::sessions::{Session, list_sessions};
@@ -285,7 +285,9 @@ impl MiaGui {
         let history = self.session.history.clone();
         let session_id = self.session.get_extended_session_id();
         self.rt.spawn(async move {
-            if let Err(err) = run_agent(history, &session_id, true, handle).await {
+            if let Err(err) =
+                run_agent(history, &session_id, true, PermissionClass::ALL, handle).await
+            {
                 warn!("Agent run failed: {err:#}");
             }
         });

@@ -188,7 +188,7 @@ impl Session {
                     &history,
                     &aux_id,
                     false,
-                    false,
+                    &[],
                     &CancellationToken::new(),
                     &|_| {},
                     &|_| {},

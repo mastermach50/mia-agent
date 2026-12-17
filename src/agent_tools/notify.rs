@@ -51,7 +51,8 @@ impl Tool for Notify {
         })
     }
     fn permission(&self) -> PermissionClass {
-        PermissionClass::Write
+        // Considered read only because it can in no way permanently affect the system
+        PermissionClass::ReadOnly
     }
     fn permission_prompt(&self, args: &Value) -> (String, String) {
         let message = args["message"].as_str().unwrap_or_default();

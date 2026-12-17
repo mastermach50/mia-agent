@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    agent_tools::ToolRegistry,
+    agent_tools::{PermissionClass, ToolRegistry},
     providers::{
         Completion, History, Model, PartialMessageCallback, Provider, StatusCallback, openai_compat,
     },
@@ -134,7 +134,7 @@ impl Provider for OpenRouter {
         history: &History,
         session_id: &str,
         stream: bool,
-        tools: bool,
+        tools: &[PermissionClass],
         cancel: &CancellationToken,
         on_status_update: &dyn StatusCallback,
         on_partial_message: &dyn PartialMessageCallback,
@@ -149,8 +149,8 @@ impl Provider for OpenRouter {
             "session_id": session_id
         });
 
-        if tools {
-            payload["tools"] = ToolRegistry::schema();
+        if !tools.is_empty() {
+            payload["tools"] = ToolRegistry::schema(tools);
         }
 
         let request_url = self.base_url().to_owned() + "/chat/completions";
@@ -243,7 +243,7 @@ mod tests {
                 &history,
                 "test_session",
                 true,
-                false,
+                &[],
                 &CancellationToken::new(),
                 &|status: Status| println!("{}", status),
                 &|partial: PartialMessage| {
