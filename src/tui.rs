@@ -42,6 +42,7 @@ use crate::{
 };
 
 mod commands;
+mod tui_history;
 mod logo;
 mod shell_highlight;
 mod splash_screen;
@@ -57,7 +58,7 @@ pub enum StartType {
 }
 
 pub async fn run(start_type: StartType) -> Result<()> {
-    let mut state = AppState::new();
+    let mut state = AppState::new()?;
 
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture)
@@ -192,12 +193,13 @@ struct AppState {
     status: Status,
     spinner_idx: usize,
     input: TextArea<'static>,
+    tui_history: tui_history::TuiHistory,
 
     yolo: bool,
 }
 
 impl AppState {
-    fn new() -> Self {
+    fn new() -> Result<Self> {
         let (agent_handle, agent_event_rx) = AgentHandle::new();
         let (bg_event_tx, bg_event_rx) = mpsc::unbounded_channel();
         let term_size = crossterm::terminal::size().expect("Failed to get terminal size");
@@ -206,7 +208,9 @@ impl AppState {
         input.set_wrap_mode(WrapMode::WordOrGlyph);
         input.set_placeholder_text(PLACEHOLDER);
 
-        Self {
+        let history = tui_history::TuiHistory::load()?;
+
+        Ok(Self {
             exit: false,
             redraw: false,
             term_size,
@@ -232,8 +236,9 @@ impl AppState {
             status: Status::Empty,
             spinner_idx: 0,
             input,
+            tui_history: history,
             yolo: false,
-        }
+        })
     }
 
     fn draw_frame(&self, frame: &mut Frame) {
@@ -331,10 +336,14 @@ impl AppState {
 
     fn submit(&mut self) -> Result<()> {
         if self.input.is_empty() {
+            self.tui_history.reset_navigation();
             return Ok(());
         }
 
+        let content = self.input.lines().join("\n");
+
         if let Some(command) = commands::is_command(&self.input) {
+            self.tui_history.add(&content)?;
             commands::execute_command(self, command)?;
             self.input.clear();
             self.input.set_style(Style::default());
@@ -347,9 +356,8 @@ impl AppState {
         self.agent_handle = agent_handle;
         self.agent_event_rx = agent_event_rx;
 
-        // Get the input content
-        let lines = self.input.lines();
-        let content = lines.join("\n");
+        // Record the prompt in the TUI history and clear the input
+        self.tui_history.add(&content)?;
         self.input.clear();
 
         // Add the message to history and also render it
@@ -389,6 +397,33 @@ impl AppState {
         });
 
         Ok(())
+    }
+
+    fn history_prev(&mut self) {
+        let current_input = self.input.lines().join("\n");
+        if let Some(entry) = self.tui_history.prev(&current_input) {
+            self.set_input(&entry);
+        }
+    }
+
+    fn history_next(&mut self) {
+        if let Some(entry) = self.tui_history.next() {
+            self.set_input(&entry);
+        }
+    }
+
+    fn set_input(&mut self, content: &str) {
+        self.input.clear();
+        self.input.insert_str(content);
+        self.update_input_style();
+    }
+
+    fn update_input_style(&mut self) {
+        if commands::is_command(&self.input).is_some() {
+            self.input.set_style(Style::new().green());
+        } else {
+            self.input.set_style(Style::default());
+        }
     }
 
     fn send_harness_message(&mut self, content: &str) -> Result<()> {
@@ -620,6 +655,7 @@ impl AppState {
         self.input.clear();
         self.input.set_style(Style::default());
         self.input.set_placeholder_text(PLACEHOLDER);
+        self.tui_history.reset_navigation();
 
         Ok(())
     }
@@ -846,13 +882,11 @@ impl AppState {
                         (KeyModifiers::SHIFT | KeyModifiers::ALT, KeyCode::Enter) => {
                             self.input.insert_newline()
                         }
+                        (KeyModifiers::ALT, KeyCode::Up) => self.history_prev(),
+                        (KeyModifiers::ALT, KeyCode::Down) => self.history_next(),
                         _ => {
                             self.input.input(key_event);
-                            if commands::is_command(&self.input).is_some() {
-                                self.input.set_style(Style::new().green());
-                            } else {
-                                self.input.set_style(Style::default());
-                            }
+                            self.update_input_style();
                         }
                     }
                 }

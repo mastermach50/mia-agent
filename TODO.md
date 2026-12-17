@@ -1,6 +1,6 @@
 # TUI
 - Mouse selection
-- Prompt history
+- Command completion
 - Make output of each tool call appear right after its message
 
 # Short Term

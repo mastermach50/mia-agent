@@ -6,11 +6,12 @@ use toml_edit::value;
 
 use crate::{config::AppConfig, tui::AppState};
 
-const COMMANDS: [(&str, &str); 5] = [
+const COMMANDS: [(&str, &str); 6] = [
     ("new", "Start a new session"),
     ("delete", "Delete the current session"),
     ("reasoning", "Toggle reasoning display"),
     ("tooloutput", "Toggle tool output display"),
+    ("clear", "Clear the tui history"),
     ("yolo", "Toggle yolo mode"),
 ];
 
@@ -63,6 +64,10 @@ pub fn execute_command(state: &mut AppState, command: &str) -> Result<()> {
                 c["tui"]["show_tool_output"] = value(show);
             })?;
             state.re_render_messages()?
+        }
+        "clear" => {
+            state.tui_history.clear()?;
+            state.send_harness_message("Cleared TUI History")?;
         }
         "yolo" => {
             state.yolo = !state.yolo;
