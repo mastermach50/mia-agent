@@ -10,7 +10,10 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use crate::agent_tools::common::{expand_tilde, run_cmd, run_cmd_bg};
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{
+    PermissionClass, PermissionPrompt, PermissionPromptContentType, Tool, ToolContext, ToolStatus,
+    err, ok,
+};
 use crate::providers::Message;
 
 #[derive(Debug)]
@@ -162,7 +165,7 @@ impl Tool for ExecShell {
     fn permission(&self) -> PermissionClass {
         PermissionClass::Execute
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
+    fn permission_prompt(&self, args: &Value) -> PermissionPrompt {
         let mut content = args["command"].as_str().unwrap_or_default().to_string();
         if let Some(packages) = args["nix_shell_packages"].as_array() {
             let packages = packages
@@ -181,7 +184,11 @@ impl Tool for ExecShell {
                 args["bg_proc_title"].as_str().unwrap_or_default()
             );
         }
-        ("Execute?".to_string(), content)
+        PermissionPrompt {
+            header: "Execute?".to_string(),
+            content,
+            content_type: PermissionPromptContentType::Command,
+        }
     }
     fn availability(&self) -> Result<(), String> {
         #[cfg(unix)]
@@ -501,17 +508,17 @@ mod tests {
 
     #[test]
     fn permission_prompt_shows_nix_params_without_a_flag() {
-        let (_, packages) = ExecShell.permission_prompt(&json!({
+        let packages = ExecShell.permission_prompt(&json!({
             "command": "echo hi",
             "nix_shell_packages": ["jq"]
         }));
-        assert!(packages.contains("nix packages: jq"));
+        assert!(packages.content.contains("nix packages: jq"));
 
-        let (_, path) = ExecShell.permission_prompt(&json!({
+        let path = ExecShell.permission_prompt(&json!({
             "command": "echo hi",
             "nix_shell_path": "./devshell"
         }));
-        assert!(path.contains("nix shell: ./devshell"));
+        assert!(path.content.contains("nix shell: ./devshell"));
     }
 
     #[cfg(unix)]

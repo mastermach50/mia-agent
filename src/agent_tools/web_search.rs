@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::agent_tools::common::{http_client, json_error_message};
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, Tool, ToolContext, ToolStatus, err, ok};
 use crate::providers::Message;
 
 #[derive(Debug)]
@@ -46,8 +46,8 @@ impl Tool for WebSearch {
     fn permission(&self) -> PermissionClass {
         PermissionClass::ReadOnly
     }
-    fn permission_prompt(&self, _args: &Value) -> (String, String) {
-        (String::new(), String::new())
+    fn permission_prompt(&self, _args: &Value) -> PermissionPrompt {
+        PermissionPrompt::none()
     }
     fn availability(&self) -> Result<(), String> {
         std::env::var("TAVILY_API_KEY")

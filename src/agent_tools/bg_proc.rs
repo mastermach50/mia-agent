@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::agent_tools::common::{bg_kill, bg_list, bg_output};
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, PermissionPromptContentType, Tool, ToolContext, ToolStatus, err, ok};
 
 #[derive(Debug)]
 pub struct BgProc;
@@ -55,13 +55,17 @@ impl Tool for BgProc {
     fn permission(&self) -> PermissionClass {
         PermissionClass::Execute
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
+    fn permission_prompt(&self, args: &Value) -> PermissionPrompt {
         let operation = args["operation"].as_str().unwrap_or_default();
         let content = match args["process_id"].as_u64() {
             Some(id) => format!("{operation} process {id}"),
             None => operation.to_string(),
         };
-        ("Manage background process".to_string(), content)
+        PermissionPrompt {
+            header: "Manage background process".to_string(),
+            content,
+            content_type: PermissionPromptContentType::Text
+        }
     }
     fn availability(&self) -> Result<(), String> {
         Ok(())

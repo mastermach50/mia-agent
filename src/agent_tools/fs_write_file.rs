@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::agent_tools::common::expand_tilde;
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, PermissionPromptContentType, Tool, ToolContext, ToolStatus, err, ok};
 
 #[derive(Debug)]
 pub struct FSWriteFile;
@@ -52,7 +52,7 @@ impl Tool for FSWriteFile {
     fn permission(&self) -> PermissionClass {
         PermissionClass::Write
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
+    fn permission_prompt(&self, args: &Value) -> PermissionPrompt {
         let path = args["path"].as_str().unwrap_or_default();
         let content = args["content"].as_str().unwrap_or_default();
         let preview: String = content.chars().take(PROMPT_PREVIEW_CHARS).collect();
@@ -62,7 +62,11 @@ impl Tool for FSWriteFile {
         } else {
             preview
         };
-        (format!("Write to {path}"), content)
+        PermissionPrompt {
+            header: format!("Write to {path}"),
+            content,
+            content_type: PermissionPromptContentType::Text
+        }
     }
     fn availability(&self) -> Result<(), String> {
         Ok(())

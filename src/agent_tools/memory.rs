@@ -8,8 +8,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::{
-    agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok},
-    config::AppConfig,
+    agent_tools::{PermissionClass, PermissionPrompt, Tool, ToolContext, ToolStatus, err, ok}, config::AppConfig,
 };
 
 #[derive(Debug)]
@@ -94,11 +93,8 @@ impl Tool for Memory {
         // This does not affect any other files so it is considered read-only
         PermissionClass::ReadOnly
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
-        let operation = args["operation"].as_str().unwrap_or_default();
-        let content = args["content"].as_str().unwrap_or_default();
-        let sign = if operation == "delete" { "−" } else { "+" };
-        ("Update memory".to_string(), format!("{sign} {content}"))
+    fn permission_prompt(&self, _args: &Value) -> PermissionPrompt {
+        PermissionPrompt::none()
     }
     fn availability(&self) -> Result<(), String> {
         Ok(())

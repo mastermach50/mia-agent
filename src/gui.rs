@@ -753,7 +753,7 @@ impl MiaGui {
                         div()
                             .text_size(s(16.))
                             .font_weight(FontWeight::BOLD)
-                            .child(request.header.clone()),
+                            .child(request.permission_prompt.header.clone()),
                     )
                     .child(
                         div()
@@ -763,7 +763,7 @@ impl MiaGui {
                             .font_family("monospace")
                             .text_size(s(13.))
                             .text_color(rgb(0xcccccc))
-                            .child(request.content.clone()),
+                            .child(request.permission_prompt.content.clone()),
                     )
                     .child(
                         div()

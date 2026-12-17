@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use crate::agent_tools::common::run_cmd;
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, Tool, ToolContext, ToolStatus, err, ok};
 
 #[derive(Debug)]
 pub struct Notify;
@@ -54,10 +54,8 @@ impl Tool for Notify {
         // Considered read only because it can in no way permanently affect the system
         PermissionClass::ReadOnly
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
-        let message = args["message"].as_str().unwrap_or_default();
-        let title = args["title"].as_str().unwrap_or(message);
-        (format!("Notify: {title}"), message.to_string())
+    fn permission_prompt(&self, _args: &Value) -> PermissionPrompt {
+        PermissionPrompt::none()
     }
     fn availability(&self) -> Result<(), String> {
         #[cfg(target_os = "linux")]

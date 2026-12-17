@@ -8,7 +8,7 @@ use tokio::sync::oneshot;
 use tokio::time::{interval, sleep};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent_tools::{PermissionClass, ToolContext, ToolRegistry, ToolStatus};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, ToolContext, ToolRegistry, ToolStatus};
 use crate::config::AppConfig;
 use crate::providers::{Completion, History, Message, PartialMessage, ProviderRegistry, Status};
 
@@ -22,8 +22,7 @@ pub struct AgentHandle {
 }
 
 pub struct PermissionRequest {
-    pub header: String,
-    pub content: String,
+    pub permission_prompt: PermissionPrompt,
     pub response: oneshot::Sender<bool>,
 }
 
@@ -103,15 +102,13 @@ impl AgentHandle {
 
     pub async fn ask_permission(
         &self,
-        header: impl Into<String>,
-        content: impl Into<String>,
+        prompt: PermissionPrompt
     ) -> bool {
         let (respond, rx) = oneshot::channel();
         let sent = self
             .tx
             .send(AgentEvent::PermissionRequest(PermissionRequest {
-                header: header.into(),
-                content: content.into(),
+                permission_prompt: prompt,
                 response: respond,
             }));
 

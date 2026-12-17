@@ -1,8 +1,5 @@
 # TUI
-- Commands
 - Mouse selection
-- Double status bar
-- Build/Plan mode
 - Prompt history
 - Make output of each tool call appear right after its message
 

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::agent_tools::common::{expand_tilde, extract_with_xberg};
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, Tool, ToolContext, ToolStatus, err, ok};
 
 #[derive(Debug)]
 pub struct FSReadFile;
@@ -73,8 +73,8 @@ impl Tool for FSReadFile {
     fn permission(&self) -> PermissionClass {
         PermissionClass::ReadOnly
     }
-    fn permission_prompt(&self, _args: &Value) -> (String, String) {
-        (String::new(), String::new())
+    fn permission_prompt(&self, _args: &Value) -> PermissionPrompt {
+        PermissionPrompt::none()
     }
     fn availability(&self) -> Result<(), String> {
         Ok(())

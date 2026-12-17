@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use crate::agent_tools::common::{expand_tilde, run_cmd};
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, Tool, ToolContext, ToolStatus, err, ok};
 use crate::providers::Message;
 
 #[derive(Debug)]
@@ -66,8 +66,8 @@ impl Tool for FSSearchFiles {
     fn permission(&self) -> PermissionClass {
         PermissionClass::ReadOnly
     }
-    fn permission_prompt(&self, _args: &Value) -> (String, String) {
-        (String::new(), String::new())
+    fn permission_prompt(&self, _args: &Value) -> PermissionPrompt {
+        PermissionPrompt::none()
     }
     fn availability(&self) -> Result<(), String> {
         which::which("rg")

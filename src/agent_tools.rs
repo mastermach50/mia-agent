@@ -103,6 +103,28 @@ impl PermissionClass {
     ];
 }
 
+pub enum PermissionPromptContentType {
+    Code,
+    Command,
+    Text,
+}
+
+pub struct PermissionPrompt {
+    pub header: String,
+    pub content: String,
+    pub content_type: PermissionPromptContentType,
+}
+
+impl PermissionPrompt {
+    pub fn none() -> Self {
+        PermissionPrompt {
+            header: String::new(),
+            content: String::new(),
+            content_type: PermissionPromptContentType::Text,
+        }
+    }
+}
+
 /// The tool trait
 ///
 /// This must be implemented by all tools
@@ -121,7 +143,7 @@ pub trait Tool: Send + Sync + std::fmt::Debug {
     fn permission(&self) -> PermissionClass;
     /// (header, content) shown in the permission prompt. Only required for non
     /// read-only tools.
-    fn permission_prompt(&self, args: &serde_json::Value) -> (String, String);
+    fn permission_prompt(&self, args: &serde_json::Value) -> PermissionPrompt;
     /// Availability of the tool, subject to some condition such as command or
     /// api key availability. If not available then returns the reason.
     fn availability(&self) -> Result<(), String>;
@@ -253,8 +275,12 @@ impl ToolRegistry {
         let tool = entry.tool.clone();
 
         if tool.permission() != PermissionClass::ReadOnly {
-            let (header, content) = tool.permission_prompt(&args);
-            if !ctx.handle.ask_permission(header, content).await {
+            let prompt = tool.permission_prompt(&args);
+            if !ctx
+                .handle
+                .ask_permission(prompt)
+                .await
+            {
                 warn!("Permission denied for tool {name}");
                 return denied();
             }
@@ -298,7 +324,12 @@ impl ToolRegistry {
                     Ok(()) => (true, String::new()),
                     Err(reason) => (false, reason),
                 };
-                (tool_name.clone(), entry.tool.permission(), is_available, reason)
+                (
+                    tool_name.clone(),
+                    entry.tool.permission(),
+                    is_available,
+                    reason,
+                )
             })
             .collect::<Vec<_>>();
         status.sort_by(|a, b| a.0.cmp(&b.0));

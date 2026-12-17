@@ -10,7 +10,7 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_tools::common::{CmdOutcome, expand_tilde, run_cmd};
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, PermissionPromptContentType, Tool, ToolContext, ToolStatus, err, ok};
 use crate::providers::Message;
 
 #[derive(Debug)]
@@ -146,14 +146,15 @@ impl Tool for DocCreate {
     fn permission(&self) -> PermissionClass {
         PermissionClass::Write
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
+    fn permission_prompt(&self, args: &Value) -> PermissionPrompt {
         let input_format = args["input_format"].as_str().unwrap_or_default();
         let output_path = args["output_file"].as_str().unwrap_or_default();
         let content_len = args["content"].as_str().unwrap_or_default().len();
-        (
-            format!("Create {input_format} document"),
-            format!("({content_len} bytes -> {output_path})"),
-        )
+        PermissionPrompt {
+            header: format!("Create {input_format} document"),
+            content: format!("({content_len} bytes -> {output_path})"),
+            content_type: PermissionPromptContentType::Text
+        }
     }
     fn availability(&self) -> Result<(), String> {
         for command in ["pandoc", "pdflatex", "typst"] {

@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use crate::agent_tools::common::{expand_tilde, run_cmd, run_cmd_bg};
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{
+    PermissionClass, PermissionPrompt, PermissionPromptContentType, Tool, ToolContext, ToolStatus,
+    err, ok,
+};
 use crate::providers::Message;
 
 #[cfg(unix)]
@@ -64,20 +67,22 @@ impl Tool for ExecPython {
     fn permission(&self) -> PermissionClass {
         PermissionClass::Execute
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
+    fn permission_prompt(&self, args: &Value) -> PermissionPrompt {
         if args["background"].as_bool().unwrap_or(false) {
-            (
-                "Run Python in background?".to_string(),
-                args["bg_proc_title"]
+            PermissionPrompt {
+                header: "Run Python in background?".to_string(),
+                content: args["bg_proc_title"]
                     .as_str()
                     .unwrap_or_default()
                     .to_string(),
-            )
+                content_type: PermissionPromptContentType::Code,
+            }
         } else {
-            (
-                "Execute Python?".to_string(),
-                args["code"].as_str().unwrap_or_default().to_string(),
-            )
+            PermissionPrompt {
+                header: "Execute Python?".to_string(),
+                content: args["code"].as_str().unwrap_or_default().to_string(),
+                content_type: PermissionPromptContentType::Code,
+            }
         }
     }
     fn availability(&self) -> Result<(), String> {

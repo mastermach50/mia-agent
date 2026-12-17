@@ -406,8 +406,8 @@ impl AppState {
 
         let width = self.chat_width();
         if let Some(permission_request) = &self.permission_request {
-            let title = format!(" {} ", permission_request.header).reset().bold();
-            let paragraph = Paragraph::new(permission_request.content.clone())
+            let title = format!(" {} ", permission_request.permission_prompt.header).reset().bold();
+            let paragraph = Paragraph::new(permission_request.permission_prompt.content.clone())
                 .wrap(Wrap { trim: false })
                 .block(
                     Block::bordered()

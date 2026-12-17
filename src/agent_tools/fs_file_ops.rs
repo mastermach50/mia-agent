@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::agent_tools::common::expand_tilde;
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, PermissionPromptContentType, Tool, ToolContext, ToolStatus, err, ok};
 
 #[derive(Debug)]
 pub struct FSFileOps;
@@ -58,14 +58,18 @@ impl Tool for FSFileOps {
     fn permission(&self) -> PermissionClass {
         PermissionClass::Write
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
+    fn permission_prompt(&self, args: &Value) -> PermissionPrompt {
         let operation = args["operation"]
             .as_str()
             .unwrap_or_default()
             .to_uppercase();
         let source = args["source"].as_str().unwrap_or_default();
         let destination = args["destination"].as_str().unwrap_or_default();
-        (format!("{operation} {source}"), destination.to_string())
+        PermissionPrompt {
+            header: format!("{operation} {source}"),
+            content: destination.to_string(),
+            content_type: PermissionPromptContentType::Text
+        }
     }
     fn availability(&self) -> Result<(), String> {
         Ok(())

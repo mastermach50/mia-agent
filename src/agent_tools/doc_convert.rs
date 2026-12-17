@@ -12,8 +12,10 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use crate::agent_tools::common::{expand_tilde, extract_with_xberg, run_cmd};
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{PermissionClass, PermissionPrompt, Tool, ToolContext, ToolStatus, err, ok};
 use crate::providers::Message;
+
+use super::PermissionPromptContentType;
 
 #[derive(Debug)]
 pub struct DocConvert;
@@ -86,13 +88,14 @@ impl Tool for DocConvert {
     fn permission(&self) -> PermissionClass {
         PermissionClass::Write
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
+    fn permission_prompt(&self, args: &Value) -> PermissionPrompt {
         let source = args["input_path"].as_str().unwrap_or_default();
         let destination = args["output_path"].as_str().unwrap_or_default();
-        (
-            "Convert document".to_string(),
-            format!("{source} -> {destination}"),
-        )
+        PermissionPrompt {
+            header: "Convert document".to_string(),
+            content: format!("{source} -> {destination}"),
+            content_type: PermissionPromptContentType::Text
+        }
     }
     fn availability(&self) -> Result<(), String> {
         which::which("pandoc")

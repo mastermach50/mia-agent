@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::agent_tools::common::expand_tilde;
-use crate::agent_tools::{PermissionClass, Tool, ToolContext, ToolStatus, err, ok};
+use crate::agent_tools::{
+    PermissionClass, PermissionPrompt, PermissionPromptContentType, Tool, ToolContext, ToolStatus,
+    err, ok,
+};
 
 #[derive(Debug)]
 pub struct FSEditFile;
@@ -68,7 +71,7 @@ impl Tool for FSEditFile {
     fn permission(&self) -> PermissionClass {
         PermissionClass::Write
     }
-    fn permission_prompt(&self, args: &Value) -> (String, String) {
+    fn permission_prompt(&self, args: &Value) -> PermissionPrompt {
         let path = args["path"].as_str().unwrap_or_default();
         let mut preview = String::new();
         if let Some(edits) = args["edits"].as_array() {
@@ -81,7 +84,11 @@ impl Tool for FSEditFile {
                 preview.push_str(&format!("---\n{old}\n+++\n{new}"));
             }
         }
-        (format!("Edit {path}"), preview)
+        PermissionPrompt {
+            header: format!("Edit {path}"),
+            content: preview,
+            content_type: PermissionPromptContentType::Text,
+        }
     }
     fn availability(&self) -> Result<(), String> {
         Ok(())
