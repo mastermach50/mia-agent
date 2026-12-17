@@ -107,6 +107,7 @@ Mia supports multiple LLM providers:
 - **[Groq](https://groq.com/)** - fast inference API
 - **[Cerebras](https://www.cerebras.ai/)** - large model inference
 - **Local LLMs** - Ollama, LMStudio, llama.cpp, and other OpenAI-compatible local servers
+- **BootlegClaude** - drives [claude.ai](https://claude.ai) through the web chat UI in a Chrome tab (via the DevTools Protocol) instead of an API key. Sign in to claude.ai once in the Chrome window opened with the dedicated BootlegClaude profile (`~/.mia/bootleg_claude/chrome-profile`), then set `provider = "bootlegclaude"` and a model such as `claude-sonnet-5-5` in `config.toml`.
 
 1. Run `mia setup` to configure your agent interactively.
    `mia setup` supports section selection: `--model`, `--tui` and `--agent` to run only that part of the setup.

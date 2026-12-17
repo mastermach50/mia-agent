@@ -1,3 +1,5 @@
+// Modified by Mia (deepseek/deepseek-v4.1-flash-1214) — registered the
+// BootlegClaude provider (claude.ai driven through a Chrome tab).
 use anyhow::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::AppConfig;
 
+mod bootleg_claude;
 mod openai_compat;
 mod openrouter;
 
@@ -302,6 +305,7 @@ impl ProviderRegistry {
         let mut registry = HashMap::new();
 
         Self::register(&mut registry, openrouter::OpenRouter);
+        Self::register(&mut registry, bootleg_claude::BootlegClaude);
 
         assert!(
             REGISTRY.set(registry).is_ok(),
