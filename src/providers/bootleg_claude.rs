@@ -28,7 +28,7 @@ use crate::{
     agent_tools::{PermissionClass, ToolRegistry},
     providers::{
         Completion, FunctionCall, History, Message, MessageTime, Model, PartialMessage,
-        PartialMessageCallback, Provider, Role, Status, StatusCallback, ToolCall,
+        PartialMessageCallback, Provider, Role, Status, StatusCallback, TokenUsage, ToolCall,
     },
 };
 
@@ -179,6 +179,7 @@ impl Provider for BootlegClaude {
 
         message.model = Some(model.to_string());
         message.time = Some(MessageTime::Range(completion_start_time, Local::now()));
+        message.usage = Some(estimate_usage(&prompt, &message));
         Ok(Completion::Completed(message))
     }
 }
@@ -188,7 +189,7 @@ impl Provider for BootlegClaude {
 pub fn bootleg_login() -> Result<()> {
     let profile = AppConfig::tree().bootleg_profile_dir;
     let binary = chrome_binary()?;
-    launch_chrome(&binary, &profile, Some("https://claude.ai/login"))?;
+    launch_chrome(&binary, &profile, Some("https://claude.ai/login"), false)?;
     println!(
         "Opened headed Google Chrome with the bootleg profile: {}",
         profile.display()
@@ -230,7 +231,17 @@ fn chrome_binary() -> Result<PathBuf> {
     bail!("google-chrome binary not found in PATH (the bootleg provider requires headed google-chrome)")
 }
 
-fn launch_chrome(binary: &Path, profile: &Path, url: Option<&str>) -> Result<()> {
+/// Returns the numeric version of the Chrome binary (e.g. `159.0.8154.58`).
+fn chrome_version(binary: &Path) -> Option<String> {
+    let output = Command::new(binary).arg("--version").output().ok()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    stdout
+        .split_whitespace()
+        .find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .map(|v| v.trim().to_string())
+}
+
+fn launch_chrome(binary: &Path, profile: &Path, url: Option<&str>, headless: bool) -> Result<()> {
     let mut command = Command::new(binary);
     command
         .arg(format!("--user-data-dir={}", profile.display()))
@@ -247,6 +258,17 @@ fn launch_chrome(binary: &Path, profile: &Path, url: Option<&str>) -> Result<()>
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+
+    if headless {
+        command.arg("--headless=new");
+        // Headless Chrome advertises "HeadlessChrome" in its User-Agent, which
+        // Cloudflare flags on claude.ai. Present the regular Chrome UA instead.
+        if let Some(version) = chrome_version(binary) {
+            command.arg(format!(
+                "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version} Safari/537.36"
+            ));
+        }
+    }
 
     if let Some(url) = url {
         command.arg(url);
@@ -312,7 +334,12 @@ async fn ensure_browser() -> Result<DevToolsInfo> {
     // read a freshly written endpoint.
     let _ = std::fs::remove_file(&port_file);
 
-    launch_chrome(&binary, &profile, Some("about:blank"))?;
+    launch_chrome(
+        &binary,
+        &profile,
+        Some("about:blank"),
+        AppConfig::config().bootleg.headless,
+    )?;
 
     let deadline = Instant::now() + BROWSER_START_TIMEOUT;
     loop {
@@ -630,14 +657,155 @@ const PROBE_JS: &str = r#"(() => {
   if (!assistantNodes.length) {
     assistantNodes = Array.from(document.querySelectorAll('[data-is-streaming]'));
   }
+  const markdownOf = (root) => {
+    function inlineOf(node) {
+      if (node.nodeType === Node.TEXT_NODE) return (node.nodeValue || '').replace(/\u00a0/g, ' ');
+      if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      const el = node;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'br') return '  \n';
+      if (tag === 'button' || tag === 'svg' || el.getAttribute('data-chrome') !== null || el.getAttribute('data-cds') === 'Icon') return '';
+      if (tag === 'strong' || tag === 'b') return '**' + Array.from(el.childNodes).map(inlineOf).join('') + '**';
+      if (tag === 'em' || tag === 'i') return '*' + Array.from(el.childNodes).map(inlineOf).join('') + '*';
+      if (tag === 'del' || tag === 's') return '~~' + Array.from(el.childNodes).map(inlineOf).join('') + '~~';
+      if (tag === 'code') {
+        const text = (el.textContent || '').replace(/\n/g, ' ');
+        const ticks = text.includes('`') ? '``' : '`';
+        return ticks + text + ticks;
+      }
+      if (tag === 'a') {
+        const href = el.getAttribute('href') || '';
+        const text = Array.from(el.childNodes).map(inlineOf).join('');
+        if (!href || href.startsWith('#')) return text;
+        return '[' + text + '](' + href + ')';
+      }
+      if (tag === 'img') {
+        const alt = el.getAttribute('alt') || '';
+        const src = el.getAttribute('src') || '';
+        return src ? '![' + alt + '](' + src + ')' : alt;
+      }
+      return Array.from(el.childNodes).map(inlineOf).join('');
+    }
+
+    function walkChildren(parent, depth) {
+      const parts = [];
+      for (const child of Array.from(parent.childNodes)) {
+        const part = child.nodeType === Node.TEXT_NODE ? (child.nodeValue || '').trim() : blockOf(child, depth);
+        if (part) parts.push(part);
+      }
+      return parts;
+    }
+
+    function blockOf(node, depth) {
+      if (node.nodeType === Node.TEXT_NODE) return (node.nodeValue || '').trim();
+      if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      const el = node;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'button' || tag === 'svg' || el.getAttribute('data-chrome') !== null || el.getAttribute('data-cds') === 'Icon') return '';
+
+      // Claude wraps syntax-highlighted code blocks in a data-not-prose container.
+      const isCodeWrapper = (tag === 'pre') || (el.getAttribute('data-not-prose') !== null && !!el.querySelector('pre'));
+      if (isCodeWrapper) {
+        const pre = tag === 'pre' ? el : el.querySelector('pre');
+        if (!pre) return '';
+        const codeEl = pre.querySelector('code') || pre;
+        let lang = '';
+        const classMatch = (codeEl.getAttribute('class') || '').match(/language-([A-Za-z0-9_+#.-]+)/);
+        if (classMatch) lang = classMatch[1];
+        if (!lang) {
+          const chrome = el.querySelector('[data-chrome]');
+          if (chrome) lang = (chrome.textContent || '').trim();
+        }
+        if (!lang) {
+          const group = el.querySelector('[role="group"]');
+          const aria = (group && group.getAttribute('aria-label')) || el.getAttribute('aria-label') || '';
+          const ariaMatch = aria.match(/^([A-Za-z0-9_+#.-]+)\s+code$/);
+          if (ariaMatch) lang = ariaMatch[1];
+        }
+        const rawCode = (codeEl.textContent || '').replace(/\n$/, '');
+        let fence = '```';
+        while (rawCode.includes(fence)) fence += '`';
+        return fence + lang + '\n' + rawCode + '\n' + fence;
+      }
+
+      if (/^h[1-6]$/.test(tag)) {
+        // claude.ai shifts markdown headings down one tag (h1 is reserved for
+        // the page title), so # is rendered as <h2>, ## as <h3>, etc.
+        const level = Math.max(1, parseInt(tag.slice(1), 10) - 1);
+        return '#'.repeat(level) + ' ' + inlineOf(el).trim();
+      }
+      if (tag === 'p') return inlineOf(el).trim();
+      if (tag === 'hr') return '---';
+
+      if (tag === 'ul' || tag === 'ol') {
+        const items = Array.from(el.children).filter((c) => c.tagName.toLowerCase() === 'li');
+        const lines = [];
+        const indent = '  '.repeat(depth);
+        let index = 1;
+        for (const li of items) {
+          const marker = tag === 'ol' ? (index++) + '. ' : '- ';
+          let main = '';
+          const nested = [];
+          for (const child of Array.from(li.childNodes)) {
+            const ctag = child.nodeType === Node.ELEMENT_NODE ? child.tagName.toLowerCase() : '';
+            if (ctag === 'ul' || ctag === 'ol') {
+              nested.push(child);
+            } else if (ctag === 'p') {
+              main += (main ? '\n' : '') + inlineOf(child).trim();
+            } else if (child.nodeType === Node.ELEMENT_NODE && /^(pre|blockquote|h[1-6]|table)$/.test(ctag)) {
+              main += (main ? '\n' : '') + blockOf(child, depth + 1);
+            } else if (child.nodeType === Node.ELEMENT_NODE && child.querySelector && child.querySelector('pre')) {
+              main += (main ? '\n' : '') + blockOf(child, depth + 1);
+            } else {
+              main += inlineOf(child);
+            }
+          }
+          main = main.trim();
+          const mainLines = main.split('\n');
+          lines.push(indent + marker + (mainLines[0] || ''));
+          for (const extra of mainLines.slice(1)) lines.push(indent + '  ' + extra);
+          for (const sub of nested) {
+            const subMd = blockOf(sub, depth + 1);
+            if (subMd) lines.push(subMd);
+          }
+        }
+        return lines.join('\n');
+      }
+
+      if (tag === 'blockquote') {
+        const inner = walkChildren(el, depth).join('\n\n');
+        return inner.split('\n').map((line) => '> ' + line).join('\n');
+      }
+
+      if (tag === 'table') {
+        const rows = Array.from(el.querySelectorAll('tr'));
+        if (rows.length) {
+          const getCells = (row) => Array.from(row.querySelectorAll('th,td')).map((cell) => inlineOf(cell).trim().replace(/\|/g, '\\|'));
+          const header = getCells(rows[0]);
+          const out = ['| ' + header.join(' | ') + ' |', '| ' + header.map(() => '---').join(' | ') + ' |'];
+          for (const row of rows.slice(1)) out.push('| ' + getCells(row).join(' | ') + ' |');
+          return out.join('\n');
+        }
+      }
+
+      const hasBlockChild = Array.from(el.children).some((c) => /^(p|div|section|article|ul|ol|li|pre|blockquote|table|h[1-6]|hr)$/i.test(c.tagName));
+      if (hasBlockChild) {
+        return walkChildren(el, depth).join('\n\n');
+      }
+      return inlineOf(el).trim();
+    }
+
+    return walkChildren(root, 0).join('\n\n').trim();
+  };
+
   const contentOf = (node) => {
     let blocks = Array.from(node.querySelectorAll('.prose'));
     if (!blocks.length) blocks = Array.from(node.querySelectorAll('[data-cds="Prose"]'));
     if (!blocks.length) blocks = Array.from(node.querySelectorAll('[data-reply-words="true"]'));
     if (blocks.length) {
-      return blocks.map(textOf).filter(Boolean).join('\n\n').trim();
+      return blocks.map(markdownOf).filter(Boolean).join('\n\n').trim();
     }
-    return textOf(node);
+    return markdownOf(node);
   };
   let assistantText = '';
   if (assistantNodes.length) {
@@ -1266,6 +1434,45 @@ JSON payload:
 const TOOL_CALL_OPEN: &str = "<mia_tool_call>";
 const TOOL_CALL_CLOSE: &str = "</mia_tool_call>";
 
+/// Rough token estimate (~4 characters per token) used since the bootleg
+/// provider has no real tokenizer/usage data from Claude's web UI.
+fn estimate_tokens(text: &str) -> u64 {
+    let chars = text.chars().count() as u64;
+    if chars == 0 {
+        0
+    } else {
+        chars.div_ceil(4)
+    }
+}
+
+/// Estimates prompt/completion usage for a bootleg completion.
+fn estimate_usage(prompt: &str, message: &Message) -> TokenUsage {
+    let prompt_tokens = estimate_tokens(prompt);
+
+    let mut completion_text = String::new();
+    if let Some(reasoning) = &message.reasoning {
+        completion_text.push_str(reasoning);
+    }
+    if let Some(content) = &message.content {
+        completion_text.push_str(content);
+    }
+    if let Some(tool_calls) = &message.tool_calls {
+        for call in tool_calls {
+            completion_text.push_str(&call.function.name);
+            completion_text.push('(');
+            completion_text.push_str(&call.function.arguments);
+            completion_text.push(')');
+        }
+    }
+
+    let completion_tokens = estimate_tokens(&completion_text).max(1);
+    TokenUsage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens: prompt_tokens + completion_tokens,
+    }
+}
+
 fn strip_code_fence(block: &str) -> &str {
     let trimmed = block.trim();
     if let Some(rest) = trimmed.strip_prefix("```") {
@@ -1455,6 +1662,36 @@ mod tests {
     }
 
     #[test]
+    fn estimates_token_usage() {
+        assert_eq!(estimate_tokens(""), 0);
+        assert_eq!(estimate_tokens("hi"), 1);
+        assert_eq!(estimate_tokens("hello world"), 3);
+        assert_eq!(estimate_tokens(&"a".repeat(400)), 100);
+
+        let msg = Message {
+            role: Role::Assistant,
+            model: None,
+            reasoning: Some("thinking hard".to_string()),
+            content: Some("hello world".to_string()),
+            tool_calls: Some(vec![ToolCall {
+                id: "call_1".to_string(),
+                type_field: "function".to_string(),
+                function: FunctionCall {
+                    name: "datetime".to_string(),
+                    arguments: "{}".to_string(),
+                },
+            }]),
+            tool_call_id: None,
+            usage: None,
+            time: None,
+        };
+        let usage = estimate_usage(&"p".repeat(800), &msg);
+        assert_eq!(usage.prompt_tokens, 200);
+        assert!(usage.completion_tokens > 0);
+        assert_eq!(usage.total_tokens, usage.prompt_tokens + usage.completion_tokens);
+    }
+
+    #[test]
     fn parses_plain_content() {
         let msg = parse_assistant_output("hello world", "claude-sonnet-4-5");
         assert_eq!(msg.content.as_deref(), Some("hello world"));
@@ -1537,7 +1774,15 @@ mod tests {
         assert_eq!(web_model_label("claude-haiku-5-5"), Some("Haiku 5.5"));
     }
 
+    fn init_test_globals() {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            crate::providers::ProviderRegistry::init();
+        });
+    }
+
     async fn open_claude_tab() -> (CdpClient, String, String) {
+        init_test_globals();
         let info = ensure_browser().await.unwrap();
         let mut cdp = CdpClient::connect(info.port, &info.path).await.unwrap();
         let target = cdp
@@ -1563,6 +1808,58 @@ mod tests {
         let js = r#"(() => { const b = document.querySelector('[data-testid="model-selector-dropdown"]'); return b ? ((b.getAttribute('aria-label') || '') + ' | ' + (b.innerText || '').trim().replace(/\s+/g, ' ')) : 'missing'; })()"#;
         let value = evaluate(cdp, session, js).await.unwrap();
         value.as_str().unwrap_or("missing").to_string()
+    }
+
+    #[tokio::test]
+    #[ignore = "live claude.ai markdown preservation"]
+    async fn live_markdown_preservation() {
+        init_test_globals();
+        let provider = BootlegClaude;
+        let mut history = History::new();
+        history.set_system_prompt("You are a helpful assistant.".to_string());
+        history.add_message(Message::new_user_message(
+            "Reply with ONLY this markdown, no extra commentary:\n\n## Sample Heading\n\nThis is **bold** and *italic* and `inline_code`.\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\n- first bullet\n- second bullet\n\n1. first step\n2. second step\n\n> quoted line\n\nVisit [Example](https://example.com).",
+        ));
+        let completion = provider
+            .completion(
+                "claude-sonnet-5-5",
+                "medium",
+                &history,
+                "bootleg_live_markdown_test",
+                false,
+                &[],
+                &CancellationToken::new(),
+                &|status: Status| println!("status: {status}"),
+                &|_partial: PartialMessage| {},
+            )
+            .await
+            .unwrap();
+        let Completion::Completed(msg) = completion else {
+            panic!("expected completed");
+        };
+        let content = msg.content.unwrap_or_default();
+        println!("markdown content:\n---\n{content}\n---");
+        assert!(
+            content.lines().any(|line| line.trim() == "## Sample Heading"),
+            "expected level-2 heading in:\n{content}"
+        );
+        for expected in [
+            "**bold**",
+            "*italic*",
+            "`inline_code`",
+            "```rust",
+            "fn main() {",
+            "println!(\"hi\");",
+            "}\n```",
+            "- first bullet",
+            "- second bullet",
+            "1. first step",
+            "2. second step",
+            "> quoted line",
+            "[Example](https://example.com)",
+        ] {
+            assert!(content.contains(expected), "missing {expected:?} in:\n{content}");
+        }
     }
 
     #[tokio::test]
@@ -1593,6 +1890,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "live claude.ai completion"]
     async fn live_completion_haiku() {
+        init_test_globals();
         let provider = BootlegClaude;
         let mut history = History::new();
         history.set_system_prompt("You are a helpful assistant.".to_string());
@@ -1630,6 +1928,7 @@ mod tests {
     #[ignore = "live claude.ai completion"]
     async fn live_completion_plain() {
         use std::sync::{Arc, Mutex as StdMutex};
+        init_test_globals();
 
         let provider = BootlegClaude;
         let mut history = History::new();
@@ -1667,6 +1966,11 @@ mod tests {
         println!("partial count: {}", partials.len());
         println!("message: {msg:?}");
         assert!(!partials.is_empty(), "expected streamed partials");
+        let usage = msg.usage.as_ref().expect("expected estimated usage");
+        println!("usage: {usage:?}");
+        assert!(usage.prompt_tokens > 0);
+        assert!(usage.completion_tokens > 0);
+        assert_eq!(usage.total_tokens, usage.prompt_tokens + usage.completion_tokens);
         assert_eq!(msg.role, Role::Assistant);
         assert!(msg.tool_calls.is_none());
         assert!(
@@ -1684,6 +1988,7 @@ mod tests {
     async fn live_completion_tool_call() {
         use std::sync::{Arc, Mutex as StdMutex};
 
+        init_test_globals();
         ToolRegistry::init();
         let provider = BootlegClaude;
         let mut history = History::new();

@@ -21,6 +21,7 @@ pub struct AppConfig {
     pub model: ModelConfig,
     pub agent: AgentConfig,
     pub tui: TuiConfig,
+    pub bootleg: BootlegConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -38,6 +39,12 @@ impl Default for ModelConfig {
             reasoning: "".to_string(),
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct BootlegConfig {
+    /// Run the bootleg Google Chrome in headless mode.
+    pub headless: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
