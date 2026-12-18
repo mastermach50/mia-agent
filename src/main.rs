@@ -47,7 +47,7 @@ async fn main() -> Result<()> {
     ToolRegistry::init();
 
     match cli.sub_command {
-        Some(cli::SubCommands::Memory { sub_command }) => match sub_command {
+        cli::SubCommands::Memory { sub_command } => match sub_command {
             cli::MemorySubCommands::Show => {
                 let user_memory = fs::read_to_string(AppConfig::tree().user_memory_file)
                     .context("Failed to read user memory file")?
@@ -93,7 +93,7 @@ async fn main() -> Result<()> {
         //         println!("No subcommand provided. Use --help for usage.");
         //     }
         // },
-        Some(cli::SubCommands::Session { sub_command }) => match sub_command {
+        cli::SubCommands::Session { sub_command } => match sub_command {
             cli::SessionSubCommands::List => {
                 let sessions = list_sessions(true)?;
                 if sessions.is_empty() {
@@ -123,7 +123,7 @@ async fn main() -> Result<()> {
         // Some(cli::SubCommands::Setup(_args)) => {
         //     todo!()
         // }
-        Some(cli::SubCommands::TerminalCheck) => {
+        cli::SubCommands::TerminalCheck => {
             let keyboard_enhancements = crossterm::terminal::supports_keyboard_enhancement()?;
             println!(
                 "Keyboard Enhancements: {}",
@@ -139,7 +139,7 @@ async fn main() -> Result<()> {
                 "(is a green check visible?)".italic().dark_grey()
             );
         }
-        Some(cli::SubCommands::Tools) => {
+        cli::SubCommands::Tools => {
             println!("Available Tools:");
             println!("{} | {} | {}", "r - ReadOnly".green(), "w - Write".yellow(), "x - Execute".red());
             for (tool_name, permission, is_available, reason) in ToolRegistry::tools_status() {
@@ -162,7 +162,7 @@ async fn main() -> Result<()> {
                 );
             }
         }
-        Some(cli::SubCommands::Tui { new, resume }) => {
+        cli::SubCommands::Tui { new, resume } => {
             info!("Starting TUI...");
             if new {
                 tui::run(tui::StartType::New).await?;
@@ -172,12 +172,9 @@ async fn main() -> Result<()> {
                 tui::run(tui::StartType::Last).await?;
             }
         }
-        Some(cli::SubCommands::Gui { new }) => {
+        cli::SubCommands::Gui { new } => {
             info!("Starting GUI...");
             gui::run(new).await?;
-        }
-        None => {
-            println!("No command provided. Use --help for usage.");
         }
     }
 

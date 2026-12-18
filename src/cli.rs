@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 )]
 pub struct Cli {
     #[command(subcommand)]
-    pub sub_command: Option<SubCommands>,
+    pub sub_command: SubCommands,
 }
 
 #[derive(Subcommand)]
