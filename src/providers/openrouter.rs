@@ -1,12 +1,14 @@
-use std::env::{
-    self,
-    consts::{ARCH, OS},
+use std::{
+    env::{
+        self,
+        consts::{ARCH, OS},
+    },
+    sync::OnceLock,
 };
 
 use anyhow::{Result, bail};
 use reqwest::{
-    Client, StatusCode,
-    header::{AUTHORIZATION, HeaderMap, REFERER, USER_AGENT},
+    Client, StatusCode, header::{AUTHORIZATION, HeaderMap, HeaderValue, REFERER, USER_AGENT},
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -17,6 +19,8 @@ use crate::{
         Completion, History, Model, PartialMessageCallback, Provider, StatusCallback, openai_compat,
     },
 };
+
+static CLIENT: OnceLock<Client> = OnceLock::new();
 
 #[derive(Debug)]
 pub struct OpenRouter;
@@ -169,33 +173,40 @@ impl Provider for OpenRouter {
 }
 
 impl OpenRouter {
-    /// Openrouter specific http client that has all the required headers set.
-    #[allow(dead_code)]
+    /// Shared OpenRouter http client with all required headers set.
+    /// Built on first use; later calls return a cheap clone that reuses
+    /// the same connection pool.
     fn get_client(&self) -> Client {
-        let mut headermap = HeaderMap::new();
-        headermap.insert(REFERER, "https://mia.mathewma3.in".parse().unwrap());
-        headermap.insert(
-            USER_AGENT,
-            format!("mia_agent/{} ({}-{})", env!("CARGO_PKG_VERSION"), ARCH, OS)
+        CLIENT
+            .get_or_init(|| {
+                let mut headermap = HeaderMap::new();
+                headermap.insert(REFERER, "https://mia.mathewma3.in".parse().unwrap());
+                headermap.insert(
+                    USER_AGENT,
+                    format!("mia_agent/{} ({}-{})", env!("CARGO_PKG_VERSION"), ARCH, OS)
+                        .parse()
+                        .unwrap(),
+                );
+                let mut auth: HeaderValue = format!(
+                    "Bearer {}",
+                    env::var(self.api_key_name()).expect("OPENROUTER_API_KEY not set")
+                )
                 .parse()
-                .unwrap(),
-        );
-        headermap.insert(
-            AUTHORIZATION,
-            format!("Bearer {}", std::env::var(self.api_key_name()).unwrap())
-                .parse()
-                .unwrap(),
-        );
-        headermap.insert("X-OpenRouter-Title", "Mia Agent".parse().unwrap());
-        headermap.insert(
-            "X-OpenRouter-Categories",
-            "cli-agent,personal-agent".parse().unwrap(),
-        );
+                .unwrap();
+                auth.set_sensitive(true); // keeps the key out of debug logs
+                headermap.insert(AUTHORIZATION, auth);
+                headermap.insert("X-OpenRouter-Title", "Mia Agent".parse().unwrap());
+                headermap.insert(
+                    "X-OpenRouter-Categories",
+                    "cli-agent,personal-agent".parse().unwrap(),
+                );
 
-        Client::builder()
-            .default_headers(headermap)
-            .build()
-            .unwrap()
+                Client::builder()
+                    .default_headers(headermap)
+                    .build()
+                    .unwrap()
+            })
+            .clone()
     }
 }
 
