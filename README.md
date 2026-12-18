@@ -1,5 +1,9 @@
 <img width="2000" height="500" alt="Banner" src="./images/Banner.png" />
 
+> ⚠️ README is invalid. I am in the process of rebuilding several parts of the agent.
+> What I can assure you is that after rebuilding every feature currently mentioned in the 
+> README will be there and more. I will make a new release after completion.
+
 # Mia Agent
 ![Build Status](https://github.com/mastermach50/mia-agent/actions/workflows/draft-release.yml/badge.svg)
 [![repostats](https://repostats.app/badge/mastermach50/mia-agent.svg?metric=loc)](https://repostats.app/r/mastermach50/mia-agent)
