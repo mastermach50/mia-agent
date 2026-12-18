@@ -663,8 +663,9 @@ const PROBE_JS: &str = r#"(() => {
       if (node.nodeType !== Node.ELEMENT_NODE) return '';
       const el = node;
       const tag = el.tagName.toLowerCase();
-      if (tag === 'br') return '  \n';
       if (tag === 'button' || tag === 'svg' || el.getAttribute('data-chrome') !== null || el.getAttribute('data-cds') === 'Icon') return '';
+      if (el.classList && el.classList.contains('sr-only')) return '';
+      if (tag === 'br') return '  \n';
       if (tag === 'strong' || tag === 'b') return '**' + Array.from(el.childNodes).map(inlineOf).join('') + '**';
       if (tag === 'em' || tag === 'i') return '*' + Array.from(el.childNodes).map(inlineOf).join('') + '*';
       if (tag === 'del' || tag === 's') return '~~' + Array.from(el.childNodes).map(inlineOf).join('') + '~~';
@@ -702,6 +703,7 @@ const PROBE_JS: &str = r#"(() => {
       const el = node;
       const tag = el.tagName.toLowerCase();
       if (tag === 'button' || tag === 'svg' || el.getAttribute('data-chrome') !== null || el.getAttribute('data-cds') === 'Icon') return '';
+      if (el.classList && el.classList.contains('sr-only')) return '';
 
       // Claude wraps syntax-highlighted code blocks in a data-not-prose container.
       const isCodeWrapper = (tag === 'pre') || (el.getAttribute('data-not-prose') !== null && !!el.querySelector('pre'));
@@ -731,8 +733,10 @@ const PROBE_JS: &str = r#"(() => {
       if (/^h[1-6]$/.test(tag)) {
         // claude.ai shifts markdown headings down one tag (h1 is reserved for
         // the page title), so # is rendered as <h2>, ## as <h3>, etc.
+        const text = inlineOf(el).trim();
+        if (!text) return '';
         const level = Math.max(1, parseInt(tag.slice(1), 10) - 1);
-        return '#'.repeat(level) + ' ' + inlineOf(el).trim();
+        return '#'.repeat(level) + ' ' + text;
       }
       if (tag === 'p') return inlineOf(el).trim();
       if (tag === 'hr') return '---';
@@ -1962,10 +1966,20 @@ mod tests {
         };
         let partials = partials.lock().unwrap();
         let statuses = statuses.lock().unwrap();
+        let streamed_content: String = partials
+            .iter()
+            .filter_map(|partial| partial.content.as_deref())
+            .collect();
         println!("statuses: {statuses:?}");
         println!("partial count: {}", partials.len());
+        println!("streamed content: {streamed_content:?}");
         println!("message: {msg:?}");
         assert!(!partials.is_empty(), "expected streamed partials");
+        assert_eq!(
+            streamed_content,
+            msg.content.clone().unwrap_or_default(),
+            "streamed partials should match the final content"
+        );
         let usage = msg.usage.as_ref().expect("expected estimated usage");
         println!("usage: {usage:?}");
         assert!(usage.prompt_tokens > 0);
