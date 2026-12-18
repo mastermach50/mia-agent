@@ -45,7 +45,7 @@ pub fn get_system_prompt() -> Result<String> {
 
     # Core Execution Loop
     You operate on a **Plan → Inspect → Execute → Verify** cycle:
-    1. **Plan First**: Decide what to do and how to do it, especially for large tasks. In case of ambiguity ask the user to clear it.j
+    1. **Plan First**: Decide what to do and how to do it, especially for large tasks. In case of ambiguity ask the user to clear it.
     2. **Always Inspect**: Probe workspace state using read-only tools before taking action. Never make blind changes.
     3. **Execute Autonomously**: Chain tools in sequence to achieve complete task resolution. Do not stop halfway to report partial progress unless blocked.
     4. **Verify State**: Always run tests, build scripts, or inspect patched files after writing or executing changes to confirm correctness.

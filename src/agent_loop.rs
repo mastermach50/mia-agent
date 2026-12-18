@@ -2,15 +2,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
+use chrono::Local;
 use log::{trace, warn};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 use tokio::time::{interval, sleep};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent_tools::{PermissionClass, PermissionPrompt, ToolContext, ToolRegistry, ToolStatus};
+use crate::agent_tools::{
+    PermissionClass, PermissionPrompt, ToolContext, ToolRegistry, ToolStatus,
+};
 use crate::config::AppConfig;
-use crate::providers::{Completion, History, Message, PartialMessage, ProviderRegistry, Status};
+use crate::providers::{
+    Completion, History, Message, MessageTime, PartialMessage, ProviderRegistry, Status,
+};
 
 /// A handle to the agent's thread.
 ///
@@ -38,6 +43,7 @@ pub enum AgentEvent {
     HistoryUpdate(History),
     TitleUpdate(String),
     PermissionRequest(PermissionRequest),
+    TurnFinished,
 }
 
 impl AgentHandle {
@@ -100,10 +106,7 @@ impl AgentHandle {
         trace!("History update message sent");
     }
 
-    pub async fn ask_permission(
-        &self,
-        prompt: PermissionPrompt
-    ) -> bool {
+    pub async fn ask_permission(&self, prompt: PermissionPrompt) -> bool {
         let (respond, rx) = oneshot::channel();
         let sent = self
             .tx
@@ -129,6 +132,12 @@ impl AgentHandle {
         self.tx.send(AgentEvent::ToolOutput(msg.clone())).unwrap();
 
         trace!("Tool output sent");
+    }
+
+    fn turn_finished(&self) {
+        self.tx.send(AgentEvent::TurnFinished).unwrap();
+
+        trace!("Agent turn finished");
     }
 }
 
@@ -267,6 +276,7 @@ pub async fn run_agent(
                 );
                 // The output callback borrows the history, so drop the context
                 // before touching the history again below.
+                let tc_start_time = Local::now();
                 let call_result = tokio::select! {
                     result = ToolRegistry::call(
                         &mut ctx,
@@ -289,6 +299,7 @@ pub async fn run_agent(
                         let tool_call_cancelled_message = Message::new_tool_call_response_message(
                             tool_call.id.clone(),
                             "Assistant turn cancelled during tool call.".to_string(),
+                            MessageTime::Range(tc_start_time, Local::now()),
                         );
                         handle.tool_response_msg(&tool_call_cancelled_message);
                         history.add_message(tool_call_cancelled_message);
@@ -311,6 +322,7 @@ pub async fn run_agent(
                 let tc_response = Message::new_tool_call_response_message(
                     tool_call.id.clone(),
                     payload.to_string(),
+                    MessageTime::Range(tc_start_time, Local::now()),
                 );
                 handle.tool_response_msg(&tc_response);
                 history.add_message(tc_response);
@@ -326,6 +338,7 @@ pub async fn run_agent(
     // Return the updated history
     handle.update_history(history);
     handle.assistant_status_update(Status::Empty);
+    handle.turn_finished();
 
     Ok(())
 }

@@ -136,8 +136,10 @@ impl TuiHistory {
             .with_context(|| format!("Failed to write TUI history file {}", self.path.display()))
     }
 
-    pub fn clear(&self) -> Result<()> {
+    pub fn clear(&mut self) -> Result<()> {
         File::create(&self.path)?;
+        self.entries.clear();
+        self.reset_navigation();
         Ok(())
     }
 }

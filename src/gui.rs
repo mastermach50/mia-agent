@@ -313,6 +313,7 @@ impl MiaGui {
 
     fn on_event(&mut self, event: AgentEvent, cx: &mut Context<Self>) {
         match event {
+            AgentEvent::TurnFinished => {}
             AgentEvent::AssistantMessage(msg) => {
                 self.partial.clear();
                 self.session.history.add_message(msg);

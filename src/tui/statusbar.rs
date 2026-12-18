@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ratatui::{
     style::Stylize,
     text::{Line, Span},
@@ -45,6 +47,13 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
         } else {
             Span::default()
         };
+
+        if let Some(start_time) = state.agent_turn_start_time {
+            let elapsed_secs = start_time.elapsed().as_secs();
+            let readable = humantime::format_duration(Duration::from_secs(elapsed_secs));
+
+            statusbar = statusbar.title(readable.to_string().blue().into_right_aligned_line());
+        }
 
         statusbar = statusbar.title(
             Line::from(vec![

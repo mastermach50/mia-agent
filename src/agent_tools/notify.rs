@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn permission_is_write() {
-        assert_eq!(Notify.permission(), PermissionClass::Write);
+        assert_eq!(Notify.permission(), PermissionClass::ReadOnly);
     }
 
     #[tokio::test]

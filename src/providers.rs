@@ -1,4 +1,7 @@
 use anyhow::Result;
+use chrono::DateTime;
+use chrono::Local;
+use itertools::Itertools;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -70,6 +73,15 @@ pub struct TokenUsage {
     pub total_tokens: u64,
 }
 
+/// A message can have a single time if it was created by the user or the
+/// harness, but it can have a start time and a stop time if it was created by
+/// the assistant or a tool
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub enum MessageTime {
+    Instant(DateTime<Local>),
+    Range(DateTime<Local>, DateTime<Local>),
+}
+
 /// A message that can appear in history
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Message {
@@ -114,11 +126,18 @@ pub struct Message {
     /// Always present on assistant messages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
+
+    /// The time at which generation started and the time at which generation
+    /// ended.
+    ///
+    /// The total time taken for the message can be calculated from this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<MessageTime>,
 }
 
 impl Message {
     /// Create a new generic message
-    pub fn new(role: Role, content: impl Into<String>) -> Self {
+    pub fn new_basic_message(role: Role, content: impl Into<String>) -> Self {
         Message {
             role,
             model: None,
@@ -127,23 +146,30 @@ impl Message {
             tool_calls: None,
             tool_call_id: None,
             usage: None,
+            time: Some(MessageTime::Instant(Local::now())),
         }
     }
 
     /// Create a new user message
     pub fn new_user_message(content: impl Into<String>) -> Self {
-        Self::new(Role::User, content)
+        Self::new_basic_message(Role::User, content)
     }
 
     /// Create a new harness message
     pub fn new_harness_message(content: impl Into<String>) -> Self {
-        Self::new(Role::Harness, content)
+        Self::new_basic_message(Role::Harness, content)
+    }
+
+    /// Create a new tool output message
+    pub fn new_tooloutput_message(content: impl Into<String>) -> Self {
+        Self::new_basic_message(Role::ToolOutput, content)
     }
 
     /// Create a new tool call response message
     pub fn new_tool_call_response_message(
         tool_call_id: impl Into<String>,
         content: impl Into<String>,
+        time: MessageTime,
     ) -> Self {
         Message {
             role: Role::Tool,
@@ -153,19 +179,7 @@ impl Message {
             tool_calls: None,
             tool_call_id: Some(tool_call_id.into()),
             usage: None,
-        }
-    }
-
-    /// Create a ToolOutput message
-    pub fn new_tooloutput_message(content: impl Into<String>) -> Self {
-        Message {
-            role: Role::ToolOutput,
-            model: None,
-            reasoning: None,
-            content: Some(content.into()),
-            tool_calls: None,
-            tool_call_id: None,
-            usage: None,
+            time: Some(time),
         }
     }
 }
@@ -189,9 +203,10 @@ impl History {
         if let Some(message) = self.messages.first()
             && message.role == Role::System
         {
-            self.messages[0] = Message::new(Role::System, prompt);
+            self.messages[0] = Message::new_basic_message(Role::System, prompt);
         } else {
-            self.messages.insert(0, Message::new(Role::System, prompt));
+            self.messages
+                .insert(0, Message::new_basic_message(Role::System, prompt));
         }
     }
 
@@ -209,6 +224,10 @@ impl History {
             .iter()
             .filter(|m| [Role::Assistant, Role::System, Role::User, Role::Tool].contains(&m.role))
             .cloned()
+            .update(|m| {
+                m.usage = None;
+                m.time = None;
+            })
             .collect()
     }
 }

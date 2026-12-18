@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
+use chrono::Local;
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
 use log::{trace, warn};
@@ -11,8 +12,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     config::AppConfig,
     providers::{
-        Completion, FunctionCall, Message, PartialMessage, PartialMessageCallback, Role, Status,
-        StatusCallback, TokenUsage, ToolCall,
+        Completion, FunctionCall, Message, MessageTime, PartialMessage, PartialMessageCallback,
+        Role, Status, StatusCallback, TokenUsage, ToolCall,
     },
 };
 
@@ -28,6 +29,8 @@ pub async fn chat_completion(
     on_status_update: &dyn StatusCallback,
     on_partial_message: &dyn PartialMessageCallback,
 ) -> Result<Completion> {
+    let completion_start_time = Local::now();
+
     // Cancellation can be made while waiting for response header
     let response = tokio::select! {
         res = client.post(request_url).json(&payload).send() => {
@@ -77,6 +80,7 @@ pub async fn chat_completion(
         let message = Message {
             model: Some(AppConfig::config().model.name),
             usage,
+            time: Some(MessageTime::Range(completion_start_time, Local::now())),
             ..message
         };
 
@@ -125,8 +129,6 @@ pub async fn chat_completion(
             continue;
         };
 
-        // QUES: Is this correct
-        // grab the usage if it exists
         if chunk_json["usage"].is_object()
             && let Ok(u) = serde_json::from_value::<TokenUsage>(chunk_json["usage"].clone())
         {
@@ -234,6 +236,7 @@ pub async fn chat_completion(
         tool_calls: full_tool_calls,
         tool_call_id: None,
         usage,
+        time: Some(MessageTime::Range(completion_start_time, Local::now())),
     };
 
     Ok(Completion::Completed(message))

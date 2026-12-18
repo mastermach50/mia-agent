@@ -1,7 +1,11 @@
-use std::{borrow::Cow, time::Duration};
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 
 use ansi_to_tui::IntoText;
 use anyhow::{Context, Result, bail};
+use chrono::Local;
 use crossterm::{
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -31,7 +35,7 @@ use crate::{
     agent_loop::{AgentEvent, AgentHandle, PermissionRequest},
     agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry},
     config::AppConfig,
-    providers::{Message, ProviderRegistry, Role, Status},
+    providers::{Message, MessageTime, ProviderRegistry, Role, Status},
     sessions::Session,
     system_prompt::tui_system_prompt,
     tui::{
@@ -42,11 +46,11 @@ use crate::{
 };
 
 mod commands;
-mod tui_history;
 mod logo;
 mod shell_highlight;
 mod splash_screen;
 mod statusbar;
+mod tui_history;
 
 const PLACEHOLDER: &str = "Type something...";
 const PLACEHOLDER_BUSY: &str = "Executing... Press Ctrl+C to cancel";
@@ -190,6 +194,8 @@ struct AppState {
     completion_tokens: u64,
     total_tokens: u64,
 
+    agent_turn_start_time: Option<Instant>,
+
     status: Status,
     spinner_idx: usize,
     input: TextArea<'static>,
@@ -233,6 +239,7 @@ impl AppState {
             prompt_tokens: 0,
             completion_tokens: 0,
             total_tokens: 0,
+            agent_turn_start_time: None,
             status: Status::Empty,
             spinner_idx: 0,
             input,
@@ -376,6 +383,7 @@ impl AppState {
         self.auto_scroll = true;
 
         // Call the agent
+        self.agent_turn_start_time = Some(Instant::now());
         let history = self.session.history.clone();
         let session_id = self.session.get_extended_session_id();
         let stream = AppConfig::config().tui.streaming;
@@ -608,6 +616,16 @@ impl AppState {
         (self.term_size.0 as usize).saturating_sub(1).max(1)
     }
 
+    fn reset_temporary_buffers(&mut self) {
+        self.partial_message = None;
+        self.rendered_partial_message = None;
+        self.partial_tool_output = None;
+        self.rendered_partial_tool_output = None;
+        self.permission_request = None;
+        self.rendered_permission_prompt = None;
+        self.agent_turn_start_time = None;
+    }
+
     /// Resets the TUI back to a clean slate with a fresh session.
     ///
     /// Cancels any in-flight turn, detaches from the old agent, creates a
@@ -634,12 +652,7 @@ impl AppState {
 
         // Reset transcript and in-progress render state
         self.rendered_messages.clear();
-        self.partial_message = None;
-        self.rendered_partial_message = None;
-        self.partial_tool_output = None;
-        self.rendered_partial_tool_output = None;
-        self.permission_request = None;
-        self.rendered_permission_prompt = None;
+        self.reset_temporary_buffers();
         self.rendered_messages.push(get_logo(self));
 
         // Reset usage counters and scroll position
@@ -662,12 +675,7 @@ impl AppState {
 
     fn cancel_turn(&mut self) -> Result<()> {
         self.agent_handle.cancel.cancel();
-        self.partial_message = None;
-        self.rendered_partial_message = None;
-        self.partial_tool_output = None;
-        self.rendered_partial_tool_output = None;
-        self.permission_request = None;
-        self.rendered_permission_prompt = None;
+        self.reset_temporary_buffers();
         self.input.set_placeholder_text(PLACEHOLDER);
         self.redraw = true;
         self.status.clear();
@@ -736,7 +744,14 @@ impl AppState {
                         tool_calls: None,
                         tool_call_id: None,
                         usage: None,
+                        time: Some(MessageTime::Range(Local::now(), Local::now())),
                     });
+
+                    if let Some(time) = partial.time.take()
+                        && let MessageTime::Range(s, _) = time
+                    {
+                        partial.time = Some(MessageTime::Range(s, Local::now()));
+                    }
 
                     if let Some(r) = &par_msg.reasoning {
                         partial
@@ -777,7 +792,7 @@ impl AppState {
                 AgentEvent::PartialToolOutput(par_str) => {
                     let partial = self
                         .partial_tool_output
-                        .get_or_insert(Message::new_tooloutput_message(String::new()));
+                        .get_or_insert(Message::new_basic_message(Role::ToolOutput, String::new()));
 
                     partial
                         .content
@@ -814,6 +829,9 @@ impl AppState {
                     self.rendered_permission_prompt = Some(self.render_permission_prompt());
                     self.status = Status::PermissionRequired;
                 }
+                AgentEvent::TurnFinished => {
+                    self.reset_temporary_buffers();
+                }
             }
         }
 
@@ -821,7 +839,7 @@ impl AppState {
     }
 
     fn handle_input_events(&mut self) -> Result<()> {
-        let timeout = Duration::from_millis(16);
+        let timeout = Duration::from_millis(10);
         if event::poll(timeout)? {
             match event::read()? {
                 Event::Key(key_event) if key_event.kind != KeyEventKind::Release => {

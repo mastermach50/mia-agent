@@ -13,7 +13,7 @@ use crate::agent_loop::AgentEvent;
 use crate::config::AppConfig;
 use crate::providers::{Completion, History, Message, ProviderRegistry, Role};
 
-const SESSION_VERSION: &str = "3";
+const SESSION_VERSION: &str = "4";
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Session {
@@ -173,11 +173,11 @@ impl Session {
         tokio::spawn(async move {
             let history = History {
                 messages: vec![
-                    Message::new(
+                    Message::new_basic_message(
                         Role::System,
                         "Based on the given chat message, return an appropriate title for the chat. Only return the title and nothing else, no formatting labelling etc.",
                     ),
-                    Message::new(Role::User, first_prompt),
+                    Message::new_basic_message(Role::User, first_prompt),
                 ],
             };
 
