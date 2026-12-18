@@ -139,6 +139,11 @@ async fn main() -> Result<()> {
                 "(is a green check visible?)".italic().dark_grey()
             );
         }
+        cli::SubCommands::Bootleg { sub_command } => match sub_command {
+            cli::BootlegSubCommands::Login => {
+                providers::bootleg_claude::bootleg_login()?;
+            }
+        },
         cli::SubCommands::Tools => {
             println!("Available Tools:");
             println!("{} | {} | {}", "r - ReadOnly".green(), "w - Write".yellow(), "x - Execute".red());

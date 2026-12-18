@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agent_tools::PermissionClass;
 use crate::config::AppConfig;
 
+pub mod bootleg_claude;
 mod openai_compat;
 mod openrouter;
 
@@ -325,6 +326,7 @@ impl ProviderRegistry {
         let mut registry = HashMap::new();
 
         Self::register(&mut registry, openrouter::OpenRouter);
+        Self::register(&mut registry, bootleg_claude::BootlegClaude);
 
         assert!(
             REGISTRY.set(registry).is_ok(),

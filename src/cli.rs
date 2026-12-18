@@ -40,6 +40,12 @@ pub enum SubCommands {
     /// List all agent tools and their status
     Tools,
 
+    /// Manage the bootleg Claude web provider
+    Bootleg {
+        #[command(subcommand)]
+        sub_command: BootlegSubCommands,
+    },
+
     /// Run the interactive tui
     Tui {
         /// Start a new session
@@ -56,6 +62,12 @@ pub enum SubCommands {
         #[arg(short, long)]
         new: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub enum BootlegSubCommands {
+    /// Open the bootleg Google Chrome profile at claude.ai so you can log in
+    Login,
 }
 
 #[derive(Subcommand)]
