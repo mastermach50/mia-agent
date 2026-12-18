@@ -86,6 +86,7 @@ pub struct ConfigTree {
     pub memory_dir: PathBuf,
     pub user_memory_file: PathBuf,
     pub system_memory_file: PathBuf,
+    pub bootleg_profile_dir: PathBuf,
     pub tui_history_file: PathBuf,
 }
 
@@ -105,6 +106,7 @@ impl AppConfig {
         let memory_dir = mia_dir.join("memories");
         let user_memory_file = memory_dir.join("USER.md");
         let system_memory_file = memory_dir.join("SYSTEM.md");
+        let bootleg_profile_dir = mia_dir.join("bootleg");
         let tui_history_file = mia_dir.join(".mia_tui_history");
 
         let tree = ConfigTree {
@@ -118,6 +120,7 @@ impl AppConfig {
             memory_dir,
             user_memory_file,
             system_memory_file,
+            bootleg_profile_dir,
             tui_history_file,
         };
 
