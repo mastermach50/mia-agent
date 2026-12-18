@@ -6,13 +6,15 @@ use toml_edit::value;
 
 use crate::{config::AppConfig, tui::AppState};
 
-const COMMANDS: [(&str, &str); 6] = [
+const COMMANDS: [(&str, &str); 8] = [
     ("new", "Start a new session"),
     ("delete", "Delete the current session"),
     ("reasoning", "Toggle reasoning display"),
     ("tooloutput", "Toggle tool output display"),
+    ("redraw", "Redraw the TUI"),
     ("clear", "Clear the tui history"),
     ("yolo", "Toggle yolo mode"),
+    ("help", "Show this help message"),
 ];
 
 pub fn is_command(input: &TextArea<'static>) -> Option<&'static str> {
@@ -65,12 +67,22 @@ pub fn execute_command(state: &mut AppState, command: &str) -> Result<()> {
             })?;
             state.re_render_messages()?
         }
+        "redraw" => {
+            state.redraw = true;
+        }
         "clear" => {
             state.tui_history.clear()?;
             state.send_harness_message("Cleared TUI History")?;
         }
         "yolo" => {
             state.yolo = !state.yolo;
+        }
+        "help" => {
+            let mut out = String::new();
+            COMMANDS.iter().for_each(|(c, msg)| {
+                out.push_str(&format!("{c:12} {msg}\n"));
+            });
+            state.send_harness_message(&out)?;
         }
         _ => {
             state.send_harness_message("Invalid command")?;

@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    ops::Sub,
     time::{Duration, Instant},
 };
 
@@ -68,6 +69,8 @@ pub async fn run(start_type: StartType) -> Result<()> {
     execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture)
         .context("Failed to enable bracketed paste")?;
 
+    terminal.draw(draw_splash_screen)?;
+
     if supports_keyboard_enhancement()? {
         execute!(
             std::io::stdout(),
@@ -78,8 +81,6 @@ pub async fn run(start_type: StartType) -> Result<()> {
         )
         .context("Failed to push keyboard enhancement flags")?;
     }
-
-    terminal.draw(draw_splash_screen)?;
 
     // Verify model exists and get its details
     match ProviderRegistry::current()
@@ -101,7 +102,7 @@ pub async fn run(start_type: StartType) -> Result<()> {
     match start_type {
         StartType::New => {
             state.reset_tui()?;
-            state.send_harness_message("New session creted")?;
+            state.send_harness_message("New session created")?;
         }
         StartType::Last => {
             match Session::load_last_session("user", "tui", "tui") {
@@ -489,7 +490,9 @@ impl AppState {
     }
 
     fn render_message(&self, msg: &Message) -> Vec<Line<'static>> {
-        let mut output: Vec<Line<'static>> = Vec::new();
+        let mut header_lines: Vec<Line<'static>> = Vec::new();
+        let mut content_lines: Vec<Line<'static>> = Vec::new();
+        let mut footer_lines: Vec<Line<'static>> = Vec::new();
 
         let username = match msg.role {
             Role::Assistant => "Mia".cyan(),
@@ -517,15 +520,14 @@ impl AppState {
             && let Some(content) = &msg.content
             && content.len() < self.chat_width().saturating_sub(username.content.len() + 3)
         {
-            output.push(Line::from(vec![
-                username,
+            return vec![Line::from(vec![
+                username.into(),
                 " ⯈ ".into(),
                 content.clone().into(),
-            ]));
-            return output;
+            ])];
         }
 
-        output.push(Line::from(vec![username, " ▼".into()]));
+        header_lines.push(vec![username, " ▼".into()].into());
 
         if let Some(reasoning) = msg.reasoning.clone()
             && !reasoning.is_empty()
@@ -534,10 +536,11 @@ impl AppState {
                 let chunks = split_by_width(&reasoning, self.chat_width().saturating_sub(2));
 
                 for chunk in chunks {
-                    output.push(Line::from(vec!["┃ ".magenta(), chunk.dark_gray().italic()]));
+                    content_lines
+                        .push(Line::from(vec!["┃ ".magenta(), chunk.dark_gray().italic()]));
                 }
             } else {
-                output.push(Line::from("Thinking...".dark_gray().italic()));
+                header_lines[0].push_span(" Thinking...".dark_gray().italic());
             }
         }
 
@@ -549,14 +552,14 @@ impl AppState {
                     .text(&content, Some(self.chat_width()))
                     .to_string();
 
-                output.extend(
+                content_lines.extend(
                     ansi.into_text()
                         .expect("Failed to convert ansi to text")
                         .lines,
                 );
             } else {
                 let chunks = split_by_width(&content, self.chat_width());
-                output.extend(chunks.into_iter().map(Line::from));
+                content_lines.extend(chunks.into_iter().map(Line::from));
             }
         }
 
@@ -566,10 +569,27 @@ impl AppState {
                 let args = tool_call.function.arguments;
                 let icon = ToolRegistry::tool_icon(&name);
                 let short = ToolRegistry::tool_short(&name, &args);
-                output.push(Line::from(format!("[ {icon} {name}: {short} ]")).blue());
+                content_lines.push(Line::from(format!("[ {icon} {name}: {short} ]")).blue());
             }
         }
 
+        if let Some(time) = &msg.time {
+            match time {
+                MessageTime::Range(s, e) => {
+                    let duration = (e.clone() - s).to_std().unwrap_or_default();
+                    let readable =
+                        humantime::format_duration(Duration::from_secs(duration.as_secs()))
+                            .to_string();
+                    footer_lines.push(Line::from(vec!["└ ".into(), readable.into()]).dark_gray());
+                }
+                _ => {}
+            }
+        }
+
+        let mut output = vec![];
+        output.extend(header_lines);
+        output.extend(content_lines);
+        output.extend(footer_lines);
         output
     }
 
@@ -652,8 +672,8 @@ impl AppState {
 
         // Reset transcript and in-progress render state
         self.rendered_messages.clear();
-        self.reset_temporary_buffers();
         self.rendered_messages.push(get_logo(self));
+        self.reset_temporary_buffers();
 
         // Reset usage counters and scroll position
         self.prompt_tokens = 0;
@@ -843,19 +863,28 @@ impl AppState {
         if event::poll(timeout)? {
             match event::read()? {
                 Event::Key(key_event) if key_event.kind != KeyEventKind::Release => {
-                    let pending = self.permission_request.is_some();
+                    let permission_pending = self.permission_request.is_some();
+                    let multiline_input = self.input.lines().len() > 1;
                     match (key_event.modifiers, key_event.code) {
                         // Permission Request
-                        (KeyModifiers::NONE, KeyCode::Char('y')) if pending => {
+                        (KeyModifiers::NONE, KeyCode::Char('y')) if permission_pending => {
                             self.respond_permission(true)
                         }
-                        (KeyModifiers::NONE, KeyCode::Char('n')) if pending => {
+                        (KeyModifiers::NONE, KeyCode::Char('n')) if permission_pending => {
                             self.respond_permission(false)
                         }
 
                         // Toggles
                         (KeyModifiers::ALT, KeyCode::Char('y')) => self.yolo = !self.yolo,
-                        (KeyModifiers::ALT, KeyCode::Char('p')) => self.plan_mode = !self.plan_mode,
+                        (KeyModifiers::ALT, KeyCode::Char('p')) => {
+                            if self.agent_turn_start_time.is_some() {
+                                self.send_harness_message(
+                                    "Cannot toggle tool mode while agent is running",
+                                )?;
+                            } else {
+                                self.plan_mode = !self.plan_mode
+                            }
+                        }
 
                         // Stop / Exit
                         (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
@@ -870,20 +899,20 @@ impl AppState {
                         (KeyModifiers::NONE, KeyCode::F(5)) => self.redraw = true,
 
                         // Scrolling
-                        (KeyModifiers::NONE, KeyCode::Home) => {
+                        (KeyModifiers::NONE, KeyCode::Home) if !multiline_input => {
                             self.scroll_offset = 0;
                             self.auto_scroll = false;
                         }
-                        (KeyModifiers::NONE, KeyCode::End) => {
+                        (KeyModifiers::NONE, KeyCode::End) if !multiline_input => {
                             self.scroll_offset = self.max_scroll();
                             self.auto_scroll = true;
                         }
-                        (KeyModifiers::NONE, KeyCode::PageUp) => {
+                        (KeyModifiers::NONE, KeyCode::PageUp) if !multiline_input => {
                             self.scroll_offset =
                                 self.scroll_offset.saturating_sub(self.viewport_height());
                             self.auto_scroll = false;
                         }
-                        (KeyModifiers::NONE, KeyCode::PageDown) => {
+                        (KeyModifiers::NONE, KeyCode::PageDown) if !multiline_input => {
                             let max = self.max_scroll();
                             self.scroll_offset =
                                 (self.scroll_offset + self.viewport_height()).min(max);
@@ -893,7 +922,7 @@ impl AppState {
                         }
 
                         // During permission prompt don't send keys to input
-                        _ if pending => {}
+                        _ if permission_pending => {}
 
                         // Input
                         (KeyModifiers::NONE, KeyCode::Enter) => self.submit()?,
