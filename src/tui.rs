@@ -707,6 +707,12 @@ impl AppState {
         if let Some(request) = self.permission_request.take() {
             // The agent may already be gone, so don't unwrap
             let _ = request.response.send(approved);
+
+            if approved {
+                self.status = Status::CallingTools;
+            } else {
+                self.status = Status::PermissionDenied;
+            }
         }
         self.rendered_permission_prompt = None;
         self.permission_request = None;

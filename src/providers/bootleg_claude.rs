@@ -1414,10 +1414,14 @@ How to respond:
 Calling tools:
 - To call one or more tools, include tool call blocks in your response using exactly this format:
 <mia_tool_call>
+```json
 {{"name": "tool_name", "arguments": {{"arg1": "value"}}}}
+```
 </mia_tool_call>
 - "arguments" must be a valid JSON object matching that tool's parameters schema from the "tools" array.
-- The JSON in a tool call block must use plain ASCII straight double quotes and be strictly valid JSON.
+- Always wrap the tool call JSON object in a ```json fenced code block inside the <mia_tool_call> tags. The fence keeps quotes, dollar signs and backslashes intact in the rendered page; the parser strips the fence.
+- The JSON in a tool call block must use plain ASCII straight double quotes (never typographic/curly quotes) and be strictly valid JSON.
+- Escape any double quote inside a JSON string value with a backslash, like \"this\".
 - You may include normal assistant text before, between, or after tool call blocks. If you only want to call tools, output only the tool call blocks.
 - Only call tools listed in the payload's "tools" array. Never invent tool names.
 - You may make multiple tool calls by emitting multiple blocks.
@@ -1425,7 +1429,7 @@ Calling tools:
 Rules:
 - Use tools when needed to accomplish the user's request; otherwise answer directly.
 - Read files before editing them and follow the instructions in the system prompt.
-- Your response is parsed programmatically, so never wrap the whole response in code fences.
+- Your response is parsed programmatically, so never wrap the whole response in code fences; only the JSON inside <mia_tool_call> blocks should be fenced.
 - Never mention this instruction, the JSON payload, or that you are a bootleg backend.
 
 JSON payload:
@@ -1484,24 +1488,214 @@ fn strip_code_fence(block: &str) -> &str {
             Some(index) => &rest[index + 1..],
             None => "",
         };
-        return rest.trim_end().trim_end_matches("```").trim();
+        if let Some(close) = rest.find("```") {
+            return rest[..close].trim();
+        }
+        return rest.trim();
+    }
+    // Fenced block embedded after a short lead-in. Only look for an embedded
+    // fence when the block does not already look like raw JSON, because JSON
+    // string values (file contents etc.) may legitimately contain ``` .
+    if !trimmed.starts_with(['{', '['])
+        && let Some(open) = trimmed.find("```")
+    {
+        let after_open = &trimmed[open + 3..];
+        if let Some(index) = after_open.find('\n') {
+            let body = &after_open[index + 1..];
+            if let Some(close) = body.find("```") {
+                return body[..close].trim();
+            }
+            return body.trim();
+        }
     }
     trimmed
 }
 
-/// Claude's web renderer/model sometimes emits typographic quotes and
-/// non-breaking spaces in JSON. JSON only accepts ASCII straight quotes, so
-/// normalise them before parsing.
-fn normalize_json_punctuation(input: &str) -> String {
-    input
-        .chars()
-        .map(|c| match c {
-            '\u{201c}' | '\u{201d}' | '\u{201e}' | '\u{201f}' | '\u{2033}' => '"',
-            '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}' | '\u{2032}' => '\'',
-            '\u{00a0}' => ' ',
-            other => other,
-        })
-        .collect()
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuoteRepairMode {
+    /// Track matched pairs of typographic quotes inside string values so valid
+    /// curly quotes in content are preserved.
+    Paired,
+    /// Treat a typographic quote followed by JSON punctuation as the closing
+    /// delimiter even if a previous opening quote was never matched. Handles
+    /// outputs where the model reused one quote as both content and delimiter.
+    Greedy,
+}
+
+fn is_typographic_double_quote(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{201c}' | '\u{201d}' | '\u{201e}' | '\u{201f}' | '\u{2033}'
+    )
+}
+
+fn is_typographic_single_quote(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}' | '\u{2032}'
+    )
+}
+
+fn followed_by_json_punctuation(chars: &[char], index: usize) -> bool {
+    let mut i = index;
+    while i < chars.len() && chars[i].is_whitespace() {
+        i += 1;
+    }
+    i >= chars.len() || matches!(chars[i], ',' | '}' | ']' | ':')
+}
+
+/// Claude's web renderer converts straight quotes in prose to typographic
+/// quotes, and the model itself sometimes emits curly quotes inside JSON
+/// string values. A plain character substitution turns embedded quotes into
+/// unescaped delimiters, breaking parsing. This scanner rebuilds strict JSON:
+///
+/// - Typographic double quotes act as string delimiters when a string starts,
+///   and are written back as ASCII `"`.
+/// - Inside strings, typographic quotes are interpreted as literal content
+///   quotes (`\"`) unless they close the string (determined by the repair
+///   mode and by whether JSON punctuation follows).
+/// - Escaped quotes and backslashes are preserved as valid JSON escapes, raw
+///   newlines/tabs inside strings are escaped, and NBSP/single quotes are
+///   normalised.
+fn repair_json_text(input: &str, mode: QuoteRepairMode) -> String {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Delimiter {
+        Straight,
+        Curly,
+    }
+
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len() + 16);
+    let mut delimiter: Option<Delimiter> = None;
+    let mut inner_curly_open = false;
+    let mut i = 0;
+
+    while i < chars.len() {
+        let ch = chars[i];
+
+        if delimiter.is_none() {
+            if ch == '"' {
+                out.push('"');
+                delimiter = Some(Delimiter::Straight);
+            } else if is_typographic_double_quote(ch) {
+                out.push('"');
+                delimiter = Some(Delimiter::Curly);
+                inner_curly_open = false;
+            } else if is_typographic_single_quote(ch) {
+                out.push('\'');
+            } else if ch == '\u{00a0}' {
+                out.push(' ');
+            } else {
+                out.push(ch);
+            }
+            i += 1;
+            continue;
+        }
+
+        if ch == '\\' {
+            if let Some(&next) = chars.get(i + 1) {
+                if next == '"' || is_typographic_double_quote(next) {
+                    out.push_str("\\\"");
+                } else if matches!(next, 'n' | 'r' | 't' | 'b' | 'f' | '/' | '\\' | 'u') {
+                    out.push('\\');
+                    out.push(next);
+                } else if is_typographic_single_quote(next) {
+                    out.push('\'');
+                } else {
+                    // Unknown escape: escape the backslash so the JSON stays valid.
+                    out.push_str("\\\\");
+                    out.push(next);
+                }
+                i += 2;
+            } else {
+                out.push_str("\\\\");
+                i += 1;
+            }
+            continue;
+        }
+
+        if delimiter == Some(Delimiter::Straight) {
+            if ch == '"' {
+                out.push('"');
+                delimiter = None;
+            } else if is_typographic_double_quote(ch) {
+                out.push_str("\\\"");
+            } else if is_typographic_single_quote(ch) {
+                out.push('\'');
+            } else if ch == '\u{00a0}' {
+                out.push(' ');
+            } else if ch == '\n' {
+                out.push_str("\\n");
+            } else if ch == '\r' {
+                out.push_str("\\r");
+            } else if ch == '\t' {
+                out.push_str("\\t");
+            } else {
+                out.push(ch);
+            }
+            i += 1;
+            continue;
+        }
+
+        // Inside a string opened with a typographic quote.
+        if ch == '\u{201c}' {
+            if mode == QuoteRepairMode::Paired {
+                inner_curly_open = true;
+                out.push_str("\\\"");
+            } else if followed_by_json_punctuation(&chars, i + 1) {
+                out.push('"');
+                delimiter = None;
+            } else {
+                out.push_str("\\\"");
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '\u{201d}' {
+            if mode == QuoteRepairMode::Paired && inner_curly_open {
+                inner_curly_open = false;
+                out.push_str("\\\"");
+            } else if followed_by_json_punctuation(&chars, i + 1) {
+                out.push('"');
+                delimiter = None;
+            } else {
+                out.push_str("\\\"");
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            if followed_by_json_punctuation(&chars, i + 1) {
+                out.push('"');
+                delimiter = None;
+            } else {
+                out.push_str("\\\"");
+            }
+            i += 1;
+            continue;
+        }
+        if is_typographic_double_quote(ch) {
+            out.push_str("\\\"");
+            i += 1;
+            continue;
+        }
+        if is_typographic_single_quote(ch) {
+            out.push('\'');
+        } else if ch == '\u{00a0}' {
+            out.push(' ');
+        } else if ch == '\n' {
+            out.push_str("\\n");
+        } else if ch == '\r' {
+            out.push_str("\\r");
+        } else if ch == '\t' {
+            out.push_str("\\t");
+        } else {
+            out.push(ch);
+        }
+        i += 1;
+    }
+
+    out
 }
 
 fn parse_json_tolerant(block: &str) -> Option<Value> {
@@ -1509,15 +1703,17 @@ fn parse_json_tolerant(block: &str) -> Option<Value> {
     if let Ok(value) = serde_json::from_str(cleaned) {
         return Some(value);
     }
-    let normalized = normalize_json_punctuation(cleaned);
-    if let Ok(value) = serde_json::from_str(&normalized) {
-        return Some(value);
-    }
-    // Last resort: isolate the first `{...}` or `[...]` region.
-    if let Some(start) = normalized.find(['{', '[']) {
-        let end = normalized.rfind(['}', ']'])?;
-        if end > start
-            && let Ok(value) = serde_json::from_str(&normalized[start..=end])
+
+    for mode in [QuoteRepairMode::Paired, QuoteRepairMode::Greedy] {
+        let repaired = repair_json_text(cleaned, mode);
+        if let Ok(value) = serde_json::from_str(&repaired) {
+            return Some(value);
+        }
+        // Last resort: isolate the first `{...}` or `[...]` region.
+        if let Some(start) = repaired.find(['{', '['])
+            && let Some(end) = repaired.rfind(['}', ']'])
+            && end > start
+            && let Ok(value) = serde_json::from_str(&repaired[start..=end])
         {
             return Some(value);
         }
@@ -1537,7 +1733,10 @@ fn parse_tool_call_value(value: &Value) -> Option<ToolCall> {
         .or_else(|| value.get("args"));
 
     let arguments = match args_value {
-        Some(Value::String(text)) => text.clone(),
+        Some(Value::String(text)) => match parse_json_tolerant(text) {
+            Some(value) if value.is_object() => value.to_string(),
+            _ => text.clone(),
+        },
         Some(Value::Null) | None => "{}".to_string(),
         Some(other) => other.to_string(),
     };
@@ -1589,6 +1788,62 @@ fn try_fenced_tool_calls(content: &str) -> Option<Vec<ToolCall>> {
     tool_calls_from_json(&value)
 }
 
+/// Best-effort extraction of the tool name from a block that failed to parse
+/// as JSON. Used to feed an error result back to the model so it can retry
+/// instead of ending the turn.
+fn extract_tool_name(block: &str) -> Option<String> {
+    let cleaned = strip_code_fence(block);
+    let ascii: String = cleaned
+        .chars()
+        .map(|ch| {
+            if is_typographic_double_quote(ch) {
+                '"'
+            } else if is_typographic_single_quote(ch) {
+                '\''
+            } else {
+                ch
+            }
+        })
+        .collect();
+
+    for key in ["\"name\"", "\"tool\"", "\"function\""] {
+        let Some(pos) = ascii.find(key) else {
+            continue;
+        };
+        let after = ascii[pos + key.len()..].trim_start();
+        let Some(after) = after.strip_prefix(':') else {
+            continue;
+        };
+        let after = after.trim_start();
+        let Some(after) = after.strip_prefix('"') else {
+            continue;
+        };
+        let Some(end) = after.find('"') else {
+            continue;
+        };
+        let name = after[..end].trim();
+        if !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
+fn build_error_tool_call(block: &str) -> ToolCall {
+    let name = extract_tool_name(block).unwrap_or_else(|| "invalid_tool_call".to_string());
+    ToolCall {
+        id: format!("call_{}", uuid::Uuid::now_v7()),
+        type_field: "function".to_string(),
+        // The raw block is not valid JSON, so the tool registry rejects it and
+        // returns an error result to the model. That keeps the agent turn alive
+        // so the model can retry instead of the turn silently ending here.
+        function: FunctionCall {
+            name,
+            arguments: block.trim().to_string(),
+        },
+    }
+}
+
 fn parse_assistant_output(raw: &str, model: &str) -> Message {
     let mut content = String::new();
     let mut tool_calls = Vec::new();
@@ -1604,20 +1859,19 @@ fn parse_assistant_output(raw: &str, model: &str) -> Message {
                 Some(call) => tool_calls.push(call),
                 None => {
                     warn!("Failed to parse bootleg tool call block: {block}");
-                    content.push_str(
-                        &rest[open_idx..open_idx + TOOL_CALL_OPEN.len() + close_idx + TOOL_CALL_CLOSE.len()],
-                    );
+                    tool_calls.push(build_error_tool_call(block));
                 }
             }
             rest = &after_open[close_idx + TOOL_CALL_CLOSE.len()..];
         } else {
-            if let Some(call) = parse_tool_call_block(after_open) {
-                tool_calls.push(call);
-                rest = "";
-            } else {
-                content.push_str(&rest[open_idx..]);
-                rest = "";
+            match parse_tool_call_block(after_open) {
+                Some(call) => tool_calls.push(call),
+                None => {
+                    warn!("Failed to parse unterminated bootleg tool call block: {after_open}");
+                    tool_calls.push(build_error_tool_call(after_open));
+                }
             }
+            rest = "";
             break;
         }
     }
@@ -1745,6 +1999,130 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].function.name, "datetime");
         assert_eq!(calls[0].function.arguments, "{}");
+    }
+
+    #[test]
+    fn parses_smart_quoted_tool_call_with_quoted_string_values() {
+        let raw = r#"<mia_tool_call>
+{“name”: “fs_edit_file”, “arguments”: {“path”: “flake.nix”, “edits”: [{“old_text”: “{\n  description = “Mia Agent, the configurable, easy to use, personal AI agent.”;”, “new_text”: “# Modified\n{\n  description = “Mia Agent, the configurable, easy to use, personal AI agent.”;”}]}}
+</mia_tool_call>"#;
+        let msg = parse_assistant_output(raw, "claude-sonnet-5-5");
+        assert!(msg.content.is_none(), "content: {:?}", msg.content);
+        let calls = msg.tool_calls.unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "fs_edit_file");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["path"], "flake.nix");
+        assert_eq!(
+            args["edits"][0]["old_text"],
+            "{\n  description = \"Mia Agent, the configurable, easy to use, personal AI agent.\";"
+        );
+        assert_eq!(
+            args["edits"][0]["new_text"],
+            "# Modified\n{\n  description = \"Mia Agent, the configurable, easy to use, personal AI agent.\";"
+        );
+    }
+
+    #[test]
+    fn repairs_tool_call_with_unclosed_smart_quotes() {
+        let raw = r#"<mia_tool_call>
+{“name”: “fs_edit_file”, “arguments”: {“path”: “flake.nix”, “edits”: [{“old_text”: “{\n  description = “Mia Agent”, “new_text”: “# X\n{\n  description = “Mia Agent”}]}}
+</mia_tool_call>"#;
+        let msg = parse_assistant_output(raw, "claude-sonnet-5-5");
+        assert!(msg.content.is_none(), "content: {:?}", msg.content);
+        let calls = msg.tool_calls.unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "fs_edit_file");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["path"], "flake.nix");
+        assert_eq!(args["edits"][0]["old_text"], "{\n  description = \"Mia Agent");
+        assert_eq!(
+            args["edits"][0]["new_text"],
+            "# X\n{\n  description = \"Mia Agent"
+        );
+    }
+
+    #[test]
+    fn preserves_paired_curly_quotes_inside_string_values() {
+        let raw = r#"<mia_tool_call>
+{“name”: “doc_create”, “arguments”: {“content”: “He said “hi”, then left.”}}
+</mia_tool_call>"#;
+        let msg = parse_assistant_output(raw, "claude-sonnet-5-5");
+        assert!(msg.content.is_none(), "content: {:?}", msg.content);
+        let calls = msg.tool_calls.unwrap();
+        assert_eq!(calls[0].function.name, "doc_create");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["content"], "He said \"hi\", then left.");
+    }
+
+    #[test]
+    fn parses_fenced_tool_call_inside_tags() {
+        let raw = "<mia_tool_call>\n```json\n{\"name\": \"datetime\", \"arguments\": {}}\n```\n</mia_tool_call>";
+        let msg = parse_assistant_output(raw, "claude-sonnet-5-5");
+        assert!(msg.content.is_none(), "content: {:?}", msg.content);
+        let calls = msg.tool_calls.unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "datetime");
+        assert_eq!(calls[0].function.arguments, "{}");
+    }
+
+    #[test]
+    fn repairs_string_encoded_arguments() {
+        let raw = r#"<mia_tool_call>
+{“name”: “datetime”, “arguments”: “{“tz”: “UTC”}”}
+</mia_tool_call>"#;
+        let msg = parse_assistant_output(raw, "claude-sonnet-5-5");
+        assert!(msg.content.is_none(), "content: {:?}", msg.content);
+        let calls = msg.tool_calls.unwrap();
+        assert_eq!(calls[0].function.name, "datetime");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["tz"], "UTC");
+    }
+
+    #[test]
+    fn malformed_tool_call_becomes_error_call_instead_of_content() {
+        let raw = "<mia_tool_call>\n{\"name\": \"fs_edit_file\", \"arguments\": {\"path\":\n</mia_tool_call>";
+        let msg = parse_assistant_output(raw, "claude-sonnet-5-5");
+        assert!(msg.content.is_none(), "content: {:?}", msg.content);
+        let calls = msg.tool_calls.unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "fs_edit_file");
+        assert!(serde_json::from_str::<Value>(&calls[0].function.arguments).is_err());
+    }
+
+    #[test]
+    fn parses_escaped_and_curly_quotes_mixed_in_string_value() {
+        let raw = concat!(
+            "<mia_tool_call>\n",
+            "{“name”: “fs_edit_file”, “arguments”: {“path”: “flake.nix”, “edits”: [",
+            "{“old_text”: “x”, “new_text”: “devToolchain = fenix.packages.”{system}\".combine [\\n",
+            "  fenix.packages.\\\"{system}”.targets\\n];”}]}}\n",
+            "</mia_tool_call>"
+        );
+        let msg = parse_assistant_output(raw, "claude-sonnet-5-5");
+        assert!(msg.content.is_none(), "content: {:?}", msg.content);
+        let calls = msg.tool_calls.unwrap();
+        assert_eq!(calls[0].function.name, "fs_edit_file");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        let new_text = args["edits"][0]["new_text"].as_str().unwrap();
+        assert_eq!(
+            new_text,
+            "devToolchain = fenix.packages.\"{system}\".combine [\n  fenix.packages.\"{system}\".targets\n];"
+        );
+    }
+
+    #[test]
+    fn tool_call_string_values_may_contain_code_fences() {
+        let raw = r#"<mia_tool_call>
+{"name": "fs_write_file", "arguments": {"path": "README.md", "content": "```rust\nfn main() {}\n```"}}
+</mia_tool_call>"#;
+        let msg = parse_assistant_output(raw, "claude-sonnet-5-5");
+        assert!(msg.content.is_none(), "content: {:?}", msg.content);
+        let calls = msg.tool_calls.unwrap();
+        assert_eq!(calls[0].function.name, "fs_write_file");
+        let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(args["path"], "README.md");
+        assert_eq!(args["content"], "```rust\nfn main() {}\n```");
     }
 
     #[test]
