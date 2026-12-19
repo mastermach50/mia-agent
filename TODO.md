@@ -2,7 +2,8 @@
 - Mouse selection
 - Command completion
 - Make output of each tool call appear right after its message
-- Agent turn end messages
+## Bug
+- Short messages won't have duration display
 
 # Short Term
 ## Tools

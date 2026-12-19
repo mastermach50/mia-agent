@@ -12,7 +12,7 @@ mod agent_loop;
 mod agent_tools;
 mod cli;
 mod config;
-mod gui;
+// mod gui;
 mod providers;
 mod sessions;
 mod system_prompt;
@@ -177,10 +177,10 @@ async fn main() -> Result<()> {
                 tui::run(tui::StartType::Last).await?;
             }
         }
-        cli::SubCommands::Gui { new } => {
-            info!("Starting GUI...");
-            gui::run(new).await?;
-        }
+        // cli::SubCommands::Gui { new } => {
+        //     info!("Starting GUI...");
+        //     gui::run(new).await?;
+        // }
     }
 
     Ok(())

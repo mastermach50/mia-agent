@@ -55,13 +55,12 @@ pub enum SubCommands {
         #[arg(short, long)]
         resume: Option<String>,
     },
-
-    /// Run the gpui based GUI
-    Gui {
-        /// Start a new session
-        #[arg(short, long)]
-        new: bool,
-    },
+    // /// Run the gpui based GUI
+    // Gui {
+    //     /// Start a new session
+    //     #[arg(short, long)]
+    //     new: bool,
+    // },
 }
 
 #[derive(Subcommand)]

@@ -73,8 +73,8 @@ impl Default for TuiConfig {
         Self {
             username: "user".to_string(),
             max_history: 1000,
-            show_reasoning: true,
-            show_tool_output: true,
+            show_reasoning: false,
+            show_tool_output: false,
             render_markdown: true,
             streaming: true,
         }

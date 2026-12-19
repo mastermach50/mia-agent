@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::Local;
+use chrono::{DateTime, Local};
 use log::{trace, warn};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
@@ -14,7 +14,7 @@ use crate::agent_tools::{
 };
 use crate::config::AppConfig;
 use crate::providers::{
-    Completion, History, Message, MessageTime, PartialMessage, ProviderRegistry, Status,
+    Completion, History, Message, MessageTime, PartialMessage, ProviderRegistry, Role, Status,
 };
 
 /// A handle to the agent's thread.
@@ -40,10 +40,9 @@ pub enum AgentEvent {
     ToolOutput(Message),
     PartialToolOutput(String),
     HarnessMessage(String),
-    HistoryUpdate(History),
     TitleUpdate(String),
     PermissionRequest(PermissionRequest),
-    TurnFinished,
+    TurnFinished(Message, History),
 }
 
 impl AgentHandle {
@@ -100,12 +99,6 @@ impl AgentHandle {
         trace!("Harness message sent ({})", content.to_string());
     }
 
-    fn update_history(&self, history: History) {
-        self.tx.send(AgentEvent::HistoryUpdate(history)).unwrap();
-
-        trace!("History update message sent");
-    }
-
     pub async fn ask_permission(&self, prompt: PermissionPrompt) -> bool {
         let (respond, rx) = oneshot::channel();
         let sent = self
@@ -134,8 +127,10 @@ impl AgentHandle {
         trace!("Tool output sent");
     }
 
-    fn turn_finished(&self) {
-        self.tx.send(AgentEvent::TurnFinished).unwrap();
+    fn turn_finished(&self, msg: &Message, history: History) {
+        self.tx
+            .send(AgentEvent::TurnFinished(msg.clone(), history))
+            .unwrap();
 
         trace!("Agent turn finished");
     }
@@ -153,20 +148,25 @@ pub async fn run_agent(
     tools: &[PermissionClass],
     handle: AgentHandle,
 ) -> Result<()> {
+    // Take note of the turn start time
+    let turn_start_time = Local::now();
+
     // Make history mutable
     let mut history = history;
 
-    // Limit how many turns can happen per secon for better readablility
+    // Limit how many turns can happen per second for better readablility
     let mut interval = interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     // Max number of iterations is configurable
+    // All activity happens in an iteration limited loop
     'agent_iteration: for iterations in 1..=AppConfig::config().agent.max_iterations {
         // Check if the request is cancelled
         if handle.cancel.is_cancelled() {
             break 'agent_iteration;
         }
 
+        // The speed limiter
         interval.tick().await;
 
         // Initially mark the assistant as waiting
@@ -187,6 +187,7 @@ pub async fn run_agent(
             history.add_message(Message::new_harness_message(hmsg));
         }
 
+        // Completion calling happens within a retry loop
         let mut assistant_msg_mut: Option<Message> = None;
         'retry_loop: for tries in 1..=MAX_TRIES {
             handle.assistant_status_update(Status::Waiting);
@@ -335,10 +336,20 @@ pub async fn run_agent(
         break;
     }
 
-    // Return the updated history
-    handle.update_history(history);
+    // End the turn
     handle.assistant_status_update(Status::Empty);
-    handle.turn_finished();
+    let turn_end_message = Message {
+        role: Role::Marker,
+        model: None,
+        content: Some("EOT".to_string()), // End of Turn
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        usage: None,
+        time: Some(MessageTime::Range(turn_start_time, Local::now())),
+    };
+    history.add_message(turn_end_message.clone());
+    handle.turn_finished(&turn_end_message, history);
 
     Ok(())
 }

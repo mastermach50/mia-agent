@@ -1,6 +1,5 @@
 use std::{
     borrow::Cow,
-    ops::Sub,
     time::{Duration, Instant},
 };
 
@@ -507,11 +506,21 @@ impl AppState {
                     .map(Line::from)
                     .collect();
             }
-            Role::System => {
+            Role::System | Role::Tool => {
                 return Vec::new();
             }
-            Role::Tool => {
-                return Vec::new();
+            Role::Marker => {
+                if let Some(content) = &msg.content
+                    && content == "EOT"
+                    && let Some(secs) = msg.duration_secs()
+                {
+                    let time = humantime::format_duration(Duration::from_secs(secs)).to_string();
+                    let bar_width = self.chat_width() - time.len() - 1;
+                    let bar = "─".repeat(bar_width);
+                    return vec![Line::from(format!("{} {}", bar, time).dark_gray())];
+                } else {
+                    return Vec::new();
+                }
             }
         };
 
@@ -573,17 +582,9 @@ impl AppState {
             }
         }
 
-        if let Some(time) = &msg.time {
-            match time {
-                MessageTime::Range(s, e) => {
-                    let duration = (e.clone() - s).to_std().unwrap_or_default();
-                    let readable =
-                        humantime::format_duration(Duration::from_secs(duration.as_secs()))
-                            .to_string();
-                    footer_lines.push(Line::from(vec!["└ ".into(), readable.into()]).dark_gray());
-                }
-                _ => {}
-            }
+        if let Some(secs) = msg.duration_secs() {
+            let readable = humantime::format_duration(Duration::from_secs(secs)).to_string();
+            footer_lines.push(Line::from(vec!["└ ".into(), readable.into()]).dark_gray());
         }
 
         let mut output = vec![];
@@ -825,10 +826,6 @@ impl AppState {
                 AgentEvent::HarnessMessage(content) => {
                     self.send_harness_message(&content)?;
                 }
-                AgentEvent::HistoryUpdate(history) => {
-                    self.session.history = history;
-                    self.session.save()?;
-                }
                 AgentEvent::TitleUpdate(title) => {
                     execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;
                     self.session.title = Some(title);
@@ -849,8 +846,14 @@ impl AppState {
                     self.rendered_permission_prompt = Some(self.render_permission_prompt());
                     self.status = Status::PermissionRequired;
                 }
-                AgentEvent::TurnFinished => {
+                AgentEvent::TurnFinished(msg, history) => {
+                    self.rendered_messages.push(self.render_message(&msg));
+                    self.session.history.add_message(msg);
+
                     self.reset_temporary_buffers();
+                    self.status.clear();
+                    self.session.history = history;
+                    self.session.save()?;
                 }
             }
         }
