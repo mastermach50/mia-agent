@@ -69,6 +69,7 @@
         CC_x86_64_unknown_linux_musl = "${muslCc}/bin/${muslPrefix}gcc";
         CXX_x86_64_unknown_linux_musl = "${muslCc}/bin/${muslPrefix}g++";
         AR_x86_64_unknown_linux_musl = "${muslCc.bintools.bintools}/bin/${muslPrefix}ar";
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-L native=${pkgs.libxcb}/lib";
       });
     };
 }

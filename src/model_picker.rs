@@ -9,8 +9,12 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, ListState},
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use toml_edit::value;
 
-use crate::providers::{Model, Provider, ProviderRegistry};
+use crate::{
+    config::AppConfig,
+    providers::{Model, Provider, ProviderRegistry},
+};
 
 pub async fn model_picker() -> Result<()> {
     let mut state = ModelPickerState::new();
@@ -29,6 +33,16 @@ pub async fn model_picker() -> Result<()> {
     }
 
     ratatui::restore();
+
+    if state.completed_selection {
+        println!("Selected Model");
+        println!("Provider  : {}", AppConfig::config().model.provider);
+        println!("Model     : {}", AppConfig::config().model.name);
+        println!("Reasoning : {}", AppConfig::config().model.reasoning);
+    } else {
+        println!("Model not updated");
+    }
+
     Ok(())
 }
 
@@ -57,6 +71,7 @@ struct ModelPickerState {
 
     redraw: bool,
     quit: bool,
+    completed_selection: bool,
 }
 
 impl ModelPickerState {
@@ -85,6 +100,7 @@ impl ModelPickerState {
 
             redraw: false,
             quit: false,
+            completed_selection: true,
         }
     }
 
@@ -202,7 +218,23 @@ impl ModelPickerState {
         frame.render_stateful_widget(widget, models_area, &mut self.model_list_state);
     }
 
-    fn submit(&self) -> Result<()> {
+    fn submit(&mut self) -> Result<()> {
+        let selected_provider_idx = self.provider_list_state.selected().unwrap();
+        let selected_model_idx = self.model_list_state.selected().unwrap();
+
+        let selected_provider_id = self.data[selected_provider_idx].provider.id();
+        let selected_model_id = self.data[selected_provider_idx].models[selected_model_idx]
+            .id
+            .clone();
+
+        AppConfig::edit_exact(|doc| {
+            doc["model"]["provider"] = value(selected_provider_id);
+            doc["model"]["name"] = value(selected_model_id);
+        })?;
+
+        self.quit = true;
+        self.completed_selection = true;
+
         Ok(())
     }
 
@@ -241,7 +273,7 @@ impl ModelPickerState {
                 (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
                     self.quit = true;
                 }
-                (KeyModifiers::NONE, KeyCode::Enter) => {
+                (KeyModifiers::NONE, KeyCode::Enter) if self.selected_col == 1 => {
                     self.submit()?;
                 }
                 _ => {}

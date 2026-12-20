@@ -4,13 +4,14 @@ use anyhow::{Context, Result};
 use ratatui_textarea::TextArea;
 use toml_edit::value;
 
-use crate::{config::AppConfig, tui::AppState};
+use crate::{config::AppConfig, providers::Role, tui::AppState};
 
-const COMMANDS: [(&str, &str); 8] = [
+const COMMANDS: [(&str, &str); 9] = [
     ("new", "Start a new session"),
     ("delete", "Delete the current session"),
     ("reasoning", "Toggle reasoning display"),
     ("tooloutput", "Toggle tool output display"),
+    ("copylast", "Copy the last message from the agent"),
     ("redraw", "Redraw the TUI"),
     ("clear", "Clear the tui history"),
     ("yolo", "Toggle yolo mode"),
@@ -66,6 +67,23 @@ pub fn execute_command(state: &mut AppState, command: &str) -> Result<()> {
                 c["tui"]["show_tool_output"] = value(show);
             })?;
             state.re_render_messages()?
+        }
+        "copylast" => {
+            let mut copied = false;
+            for message in state.session.history.messages.iter().rev() {
+                if message.role == Role::Assistant
+                    && let Some(content) = message.content.clone()
+                {
+                    let mut clipboard = arboard::Clipboard::new()?;
+                    clipboard.set().text(content)?;
+                    copied = true;
+                }
+            }
+            if copied {
+                state.send_harness_message("Message copied to clipboard")?;
+            } else {
+                state.send_harness_message("No previous agent message found")?;
+            }
         }
         "redraw" => {
             state.redraw = true;

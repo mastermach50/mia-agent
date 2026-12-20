@@ -1,3 +1,5 @@
+https://buzzheavier.com/9dt66efaq3r7
+
 ## v0.2.4
 ### Added
 - New provider __Nvidia NIM__.
