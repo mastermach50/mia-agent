@@ -19,12 +19,10 @@ pub enum SubCommands {
         sub_command: MemorySubCommands,
     },
 
-    // /// Model commands
-    // #[command(visible_alias = "models")]
-    // Model {
-    //     #[command(subcommand)]
-    //     sub_command: Option<ModelSubCommands>,
-    // },
+    /// Model commands
+    #[command(visible_alias = "models")]
+    Model,
+
     /// Manage sessions
     #[command(visible_alias = "sessions")]
     Session {
@@ -77,15 +75,6 @@ pub enum MemorySubCommands {
     /// Clear the memory
     Clear,
 }
-
-// #[derive(Subcommand)]
-// pub enum ModelSubCommands {
-//     /// List all the models available on the server
-//     List(ModelListArgs),
-
-//     /// Show the current model info
-//     Show,
-// }
 
 // #[derive(Parser)]
 // pub struct ModelListArgs {

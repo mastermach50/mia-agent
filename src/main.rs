@@ -13,6 +13,7 @@ mod agent_tools;
 mod cli;
 mod config;
 // mod gui;
+mod model_picker;
 mod providers;
 mod sessions;
 mod system_prompt;
@@ -81,6 +82,10 @@ async fn main() -> Result<()> {
                 }
             }
         },
+        cli::SubCommands::Model => {
+            model_picker::model_picker().await?;
+        }
+
         // Some(cli::SubCommands::Model { sub_command }) => match sub_command {
         //     Some(cli::ModelSubCommands::List(_args)) => {
         //         todo!()
@@ -146,7 +151,12 @@ async fn main() -> Result<()> {
         },
         cli::SubCommands::Tools => {
             println!("Available Tools:");
-            println!("{} | {} | {}", "r - ReadOnly".green(), "w - Write".yellow(), "x - Execute".red());
+            println!(
+                "{} | {} | {}",
+                "r - ReadOnly".green(),
+                "w - Write".yellow(),
+                "x - Execute".red()
+            );
             for (tool_name, permission, is_available, reason) in ToolRegistry::tools_status() {
                 let permission = match permission {
                     PermissionClass::ReadOnly => "r".green(),
@@ -176,11 +186,10 @@ async fn main() -> Result<()> {
             } else {
                 tui::run(tui::StartType::Last).await?;
             }
-        }
-        // cli::SubCommands::Gui { new } => {
-        //     info!("Starting GUI...");
-        //     gui::run(new).await?;
-        // }
+        } // cli::SubCommands::Gui { new } => {
+          //     info!("Starting GUI...");
+          //     gui::run(new).await?;
+          // }
     }
 
     Ok(())
