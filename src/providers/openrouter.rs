@@ -1,14 +1,12 @@
 use std::{
-    env::{
-        self,
-        consts::{ARCH, OS},
-    },
+    env::{self},
     sync::OnceLock,
 };
 
 use anyhow::{Result, bail};
 use reqwest::{
-    Client, StatusCode, header::{AUTHORIZATION, HeaderMap, HeaderValue, REFERER, USER_AGENT},
+    Client, StatusCode,
+    header::{AUTHORIZATION, HeaderMap, HeaderValue, REFERER, USER_AGENT},
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -16,7 +14,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     agent_tools::{PermissionClass, ToolRegistry},
     providers::{
-        Completion, History, Model, PartialMessageCallback, Provider, StatusCallback, openai_compat,
+        Completion, History, Model, PartialMessageCallback, Provider, StatusCallback, mia_referrer,
+        mia_user_agent, openai_compat,
     },
 };
 
@@ -180,13 +179,8 @@ impl OpenRouter {
         CLIENT
             .get_or_init(|| {
                 let mut headermap = HeaderMap::new();
-                headermap.insert(REFERER, "https://mia.mathewma3.in".parse().unwrap());
-                headermap.insert(
-                    USER_AGENT,
-                    format!("mia_agent/{} ({}-{})", env!("CARGO_PKG_VERSION"), ARCH, OS)
-                        .parse()
-                        .unwrap(),
-                );
+                headermap.insert(REFERER, mia_referrer());
+                headermap.insert(USER_AGENT, mia_user_agent());
                 let mut auth: HeaderValue = format!(
                     "Bearer {}",
                     env::var(self.api_key_name()).expect("OPENROUTER_API_KEY not set")

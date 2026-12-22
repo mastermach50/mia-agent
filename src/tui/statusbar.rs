@@ -32,6 +32,13 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
         statusbar = statusbar.title(Line::from("[yolo]".red()).left_aligned());
     }
 
+    if let Some(start_time) = state.agent_turn_start_time {
+        let elapsed_secs = start_time.elapsed().as_secs();
+        let readable = humantime::format_duration(Duration::from_secs(elapsed_secs));
+
+        statusbar = statusbar.title(readable.to_string().blue().into_right_aligned_line());
+    }
+
     if state.completion_tokens > 0 && state.prompt_tokens > 0 {
         let context_perc_stylized = if state.context != 0 {
             let context_percent: f32 = state.total_tokens as f32 / state.context as f32 * 100.0;
@@ -47,13 +54,6 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
         } else {
             Span::default()
         };
-
-        if let Some(start_time) = state.agent_turn_start_time {
-            let elapsed_secs = start_time.elapsed().as_secs();
-            let readable = humantime::format_duration(Duration::from_secs(elapsed_secs));
-
-            statusbar = statusbar.title(readable.to_string().blue().into_right_aligned_line());
-        }
 
         statusbar = statusbar.title(
             Line::from(vec![

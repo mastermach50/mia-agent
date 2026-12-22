@@ -2,7 +2,10 @@ use anyhow::Result;
 use chrono::DateTime;
 use chrono::Local;
 use itertools::Itertools;
+use reqwest::header::HeaderValue;
 use std::collections::HashMap;
+use std::env::consts::ARCH;
+use std::env::consts::OS;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
@@ -14,6 +17,7 @@ use crate::agent_tools::PermissionClass;
 use crate::config::AppConfig;
 
 pub mod bootleg_claude;
+mod llamacpp;
 mod openai_compat;
 mod openrouter;
 
@@ -341,6 +345,7 @@ impl ProviderRegistry {
     pub fn init() {
         let mut registry = HashMap::new();
 
+        Self::register(&mut registry, llamacpp::LlamaCpp);
         Self::register(&mut registry, openrouter::OpenRouter);
         Self::register(&mut registry, bootleg_claude::BootlegClaude);
 
@@ -387,9 +392,19 @@ impl ProviderRegistry {
     /// Get a provider from their id
     pub fn by_id(id: &str) -> Option<Arc<dyn Provider>> {
         if let Some(provider) = Self::global().get(id) {
-            return Some(provider.to_owned())
+            return Some(provider.to_owned());
         } else {
             None
         }
     }
+}
+
+pub fn mia_user_agent() -> HeaderValue {
+    format!("mia_agent/{} ({}-{})", env!("CARGO_PKG_VERSION"), ARCH, OS)
+        .parse()
+        .unwrap()
+}
+
+pub fn mia_referrer() -> HeaderValue {
+    "https://mia.mathewma3.in".parse().unwrap()
 }

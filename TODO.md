@@ -2,6 +2,7 @@
 - Mouse selection
 - Command completion
 - Make output of each tool call appear right after its message
+- TPS calculation
 ## Bug
 - Short messages won't have duration display
 

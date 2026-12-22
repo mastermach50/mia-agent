@@ -583,8 +583,19 @@ impl AppState {
         }
 
         if let Some(secs) = msg.duration_secs() {
-            let readable = humantime::format_duration(Duration::from_secs(secs)).to_string();
-            footer_lines.push(Line::from(vec!["└ ".into(), readable.into()]).dark_gray());
+            let mut footer: Vec<Span> = vec!["└ ".into()];
+
+            let time = humantime::format_duration(Duration::from_secs(secs)).to_string();
+            footer.push(format!("{time} ").into());
+
+            if msg.role == Role::Assistant
+                && let Some(usage) = msg.usage.clone()
+            {
+                let tps = (usage.completion_tokens as f64) / (secs as f64);
+                footer.push(format!("{tps:.2} tps").into());
+            }
+
+            footer_lines.push(footer.into());
         }
 
         let mut output = vec![];
