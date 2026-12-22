@@ -595,7 +595,7 @@ impl AppState {
                 footer.push(format!("{tps:.2} tps").into());
             }
 
-            footer_lines.push(footer.into());
+            footer_lines.push(Line::from(footer).dark_gray());
         }
 
         let mut output = vec![];

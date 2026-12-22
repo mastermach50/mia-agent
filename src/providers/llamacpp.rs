@@ -20,9 +20,7 @@ use crate::{
     },
 };
 
-/// `llama-server`'s default. Older builds listen on 8080 instead.
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:9931/v1";
-/// Overrides the server address, with or without the trailing `/v1`.
 const BASE_URL_VAR: &str = "LLAMA_CPP_BASE_URL";
 
 static CLIENT: OnceLock<Client> = OnceLock::new();
