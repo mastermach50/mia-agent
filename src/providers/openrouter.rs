@@ -52,7 +52,8 @@ impl Provider for OpenRouter {
             .query(&[
                 ("output_modalities", "text"),
                 ("input_modalities", "text"),
-                ("sort", "pricing-low-to-high"),
+                ("endpoints", "/api/v1/chat/completions"),
+                ("sort", "most-popular"),
             ])
             .send()
             .await?;

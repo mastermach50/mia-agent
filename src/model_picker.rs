@@ -24,12 +24,15 @@ pub async fn model_picker() -> Result<()> {
     while !state.quit {
         if state.redraw {
             terminal.clear()?;
+            state.redraw = false;
         }
 
+        // This order is important because the list_state index clamping happens
+        // inside the draw function and it needs to come before update
         terminal.draw(|f| state.draw_frame(f))?;
+        state.update()?;
         state.handle_input()?;
         state.handle_events().await?;
-        state.update()?;
     }
 
     ratatui::restore();
@@ -46,17 +49,25 @@ pub async fn model_picker() -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, PartialEq)]
+enum FetchStatus {
+    NotFetched,
+    Fetching,
+    Fetched,
+    Failed,
+}
+
 #[derive(Clone)]
 struct DataItem {
     provider: Arc<dyn Provider>,
     name: String,
     available: Result<(), String>,
     models: Vec<Model>,
-    models_fetched: bool,
+    models_fetched: FetchStatus,
 }
 
 enum ModelPickerEvent {
-    FetchedModels(String, Vec<Model>),
+    FetchedModels(String, Result<Vec<Model>>),
 }
 
 struct ModelPickerState {
@@ -83,7 +94,7 @@ impl ModelPickerState {
                 name: p.name().to_string(),
                 available: p.is_available(),
                 models: Vec::new(),
-                models_fetched: false,
+                models_fetched: FetchStatus::NotFetched,
             });
         });
         let (tx, rx) = mpsc::unbounded_channel();
@@ -100,30 +111,24 @@ impl ModelPickerState {
 
             redraw: false,
             quit: false,
-            completed_selection: true,
+            completed_selection: false,
         }
     }
 
-    fn update(&self) -> Result<()> {
+    fn update(&mut self) -> Result<()> {
         let selected_provider_idx = self.provider_list_state.selected().unwrap_or_default();
-        let dataitem = self.data[selected_provider_idx].clone();
+        let dataitem = &mut self.data[selected_provider_idx];
 
-        if !dataitem.models_fetched {
+        if dataitem.models_fetched == FetchStatus::NotFetched {
             let provider = dataitem.provider.clone();
             let tx = self.tx.clone();
             tokio::spawn(async move {
-                if let Ok(models) = provider.models().await {
-                    let _ = tx.send(ModelPickerEvent::FetchedModels(
-                        provider.id().to_string(),
-                        models,
-                    ));
-                } else {
-                    let _ = tx.send(ModelPickerEvent::FetchedModels(
-                        provider.id().to_string(),
-                        Vec::new(),
-                    ));
-                }
+                let _ = tx.send(ModelPickerEvent::FetchedModels(
+                    provider.id().to_string(),
+                    provider.models().await,
+                ));
             });
+            dataitem.models_fetched = FetchStatus::Fetching;
         }
 
         Ok(())
@@ -175,23 +180,24 @@ impl ModelPickerState {
         // Models
         let selected_provider =
             self.data[self.provider_list_state.selected().unwrap_or_default()].clone();
-        let models_list = if selected_provider.available.is_ok()
-            && selected_provider.models_fetched
-            && !selected_provider.models.is_empty()
-        {
-            selected_provider
-                .models
-                .iter()
-                .map(|m| ListItem::new(m.name.as_str()))
-                .collect::<Vec<ListItem>>()
-        } else if selected_provider.available.is_ok()
-            && selected_provider.models_fetched
-            && selected_provider.models.is_empty()
-        {
-            vec![ListItem::from("No models found or Failed to fetch models")]
-        } else if selected_provider.available.is_ok() && !selected_provider.models_fetched {
-            vec![ListItem::from("Fetching models...".italic())]
-        } else if selected_provider.available.is_err() {
+        let models_list: Vec<ListItem> = if selected_provider.available.is_ok() {
+            match selected_provider.models_fetched {
+                FetchStatus::Fetched if !selected_provider.models.is_empty() => selected_provider
+                    .models
+                    .iter()
+                    .map(|m| ListItem::new(m.name.as_str()))
+                    .collect::<Vec<ListItem>>(),
+                FetchStatus::Fetched => {
+                    vec![ListItem::from("No models found".italic())]
+                }
+                FetchStatus::Fetching | FetchStatus::NotFetched => {
+                    vec![ListItem::from("Fetching models...".italic())]
+                }
+                FetchStatus::Failed => {
+                    vec![ListItem::from("Failed to fetch models".red())]
+                }
+            }
+        } else {
             vec![ListItem::from(
                 format!(
                     "Provider not available: {}",
@@ -199,8 +205,6 @@ impl ModelPickerState {
                 )
                 .red(),
             )]
-        } else {
-            panic!("Model display failed");
         };
 
         let widget = List::new(models_list)
@@ -222,18 +226,19 @@ impl ModelPickerState {
         let selected_provider_idx = self.provider_list_state.selected().unwrap();
         let selected_model_idx = self.model_list_state.selected().unwrap();
 
-        let selected_provider_id = self.data[selected_provider_idx].provider.id();
-        let selected_model_id = self.data[selected_provider_idx].models[selected_model_idx]
-            .id
-            .clone();
+        let item = &self.data[selected_provider_idx];
 
-        AppConfig::edit_exact(|doc| {
-            doc["model"]["provider"] = value(selected_provider_id);
-            doc["model"]["name"] = value(selected_model_id);
-        })?;
+        if item.available.is_ok()
+            && let Some(model) = item.models.get(selected_model_idx)
+        {
+            AppConfig::edit_exact(|doc| {
+                doc["model"]["provider"] = value(item.provider.id());
+                doc["model"]["name"] = value(&model.id);
+            })?;
 
-        self.quit = true;
-        self.completed_selection = true;
+            self.quit = true;
+            self.completed_selection = true;
+        }
 
         Ok(())
     }
@@ -289,9 +294,16 @@ impl ModelPickerState {
                 ModelPickerEvent::FetchedModels(provider_id, models) => {
                     self.data.iter_mut().for_each(|item| {
                         if item.provider.id() == provider_id {
-                            item.models_fetched = true;
-                            item.models = models.clone();
-                            self.redraw = true;
+                            match models.as_ref() {
+                                Ok(models) => {
+                                    item.models_fetched = FetchStatus::Fetched;
+                                    item.models = models.clone();
+                                }
+                                _ => {
+                                    item.models_fetched = FetchStatus::Failed;
+                                    item.models = Vec::new();
+                                }
+                            }
                         }
                     });
                 }
