@@ -592,7 +592,7 @@ impl AppState {
                 && let Some(usage) = msg.usage.clone()
             {
                 let tps = (usage.completion_tokens as f64) / (secs as f64);
-                footer.push(format!("{tps:.2} tps").into());
+                footer.push(format!("{tps:.2}tps").into());
             }
 
             footer_lines.push(Line::from(footer).dark_gray());

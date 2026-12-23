@@ -50,8 +50,13 @@ pub enum SubCommands {
         #[arg(short, long, conflicts_with = "resume")]
         new: bool,
 
+        /// Resume a previous session using it's id
         #[arg(short, long)]
         resume: Option<String>,
+
+        // /// Start with no tools
+        // #[arg(short, long)]
+        // no_tools: bool,
     },
     // /// Run the gpui based GUI
     // Gui {

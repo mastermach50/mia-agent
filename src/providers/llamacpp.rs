@@ -134,9 +134,15 @@ impl Provider for LlamaCpp {
             "stream": stream
         });
 
+        // Split template-defined thinking out of `content` into
+        // `reasoning_content` regardless of how llama-server was launched.
+        payload["reasoning_format"] = json!("auto");
+
         // "none" turns thinking off; other levels go to the chat template.
         if !reasoning.is_empty() {
             payload["reasoning_effort"] = json!(reasoning);
+            let thinking = !matches!(reasoning, "none" | "off" | "disabled");
+            payload["chat_template_kwargs"] = json!({ "enable_thinking": thinking });
         }
 
         if stream {

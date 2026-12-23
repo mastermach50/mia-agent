@@ -55,7 +55,13 @@ pub async fn chat_completion(
         );
     }
 
+    // The response header was received and it is success so set the status to
+    // thinking
     on_status_update(Status::Thinking);
+
+    // ---
+    // Everything till here is common to all APIs
+    // ---
 
     if !stream {
         // Cancellation can be made during json parsing
@@ -70,18 +76,17 @@ pub async fn chat_completion(
 
         trace!("Response Content: {:?}", content);
 
-        // Decode the message into a Message struct and return it
-        let message: Message = serde_json::from_value(content["choices"][0]["message"].clone())
-            .context("Failed to decode assistant message")?;
-
-        // Decode the usage as option
-        let usage = serde_json::from_value::<TokenUsage>(content["usage"].clone()).ok();
+        let message_data = &content["choices"][0]["message"];
 
         let message = Message {
-            model: Some(AppConfig::config().model.name),
-            usage,
+            role: Role::Assistant,
+            model: content["model"].as_str().map(String::from),
+            reasoning: parse_reasoning(&message_data),
+            content: parse_content(&message_data),
+            tool_calls: parse_tool_calls(&message_data),
+            tool_call_id: None,
+            usage: parse_usage(&content),
             time: Some(MessageTime::Range(completion_start_time, Local::now())),
-            ..message
         };
 
         return Ok(Completion::Completed(message));
@@ -129,33 +134,37 @@ pub async fn chat_completion(
             continue;
         };
 
-        if chunk_json["usage"].is_object()
-            && let Ok(u) = serde_json::from_value::<TokenUsage>(chunk_json["usage"].clone())
-        {
+        if let Some(u) = parse_usage(&chunk_json) {
             usage = Some(u);
         }
 
-        // Get the delta section of the streamed data
-        let delta = &chunk_json["choices"][0]["delta"];
+        // Skip chunks without choices (e.g. the usage-only final chunk)
+        let Some(delta) = chunk_json["choices"]
+            .as_array()
+            .and_then(|choices| choices.first())
+            .map(|choice| &choice["delta"])
+        else {
+            continue;
+        };
 
         // If there is some reasoning data then append it to the full reasoning
         // and do any processing necessary
-        if let Some(reasoning) = delta["reasoning"].as_str().filter(|s| !s.is_empty()) {
+        if let Some(reasoning) = parse_reasoning(delta) {
             reasoning_chunk_index += 1;
 
             let reasoning = if reasoning_chunk_index == 0 {
                 on_status_update(Status::Thinking);
-                reasoning.trim_start_matches('\n')
+                reasoning.trim_start_matches('\n').to_string()
             } else {
                 reasoning
             };
 
-            full_reasoning.push_str(reasoning);
+            full_reasoning.push_str(&reasoning);
 
             on_partial_message(PartialMessage {
                 role: Role::Assistant,
                 reasoning_chunk_index,
-                reasoning: Some(reasoning.to_string()),
+                reasoning: Some(reasoning),
                 content_chunk_index,
                 content: None,
             });
@@ -163,81 +172,135 @@ pub async fn chat_completion(
 
         // If there is some content then append it to the full content
         // and do any processing necessary
-        if let Some(content) = delta["content"].as_str().filter(|s| !s.is_empty()) {
+        if let Some(content) = parse_content(delta) {
             content_chunk_index += 1;
 
             let content = if content_chunk_index == 0 {
                 on_status_update(Status::Typing);
-                content.trim_start_matches('\n')
+                content.trim_start_matches('\n').to_string()
             } else {
                 content
             };
 
-            full_content.push_str(content);
+            full_content.push_str(&content);
 
             on_partial_message(PartialMessage {
                 role: Role::Assistant,
                 reasoning_chunk_index,
                 reasoning: None,
                 content_chunk_index,
-                content: Some(content.to_string()),
+                content: Some(content),
             });
         }
 
         // If there are any tool calls then accumulate it
-        if let Some(tc_deltas) = delta["tool_calls"].as_array() {
+        if parse_tool_call_deltas(delta, &mut tool_calls_map) {
             on_status_update(Status::GeneratingToolCalls);
-            for tc_delta in tc_deltas {
-                let index = tc_delta["index"].as_u64().unwrap_or(0) as usize;
-                let entry = tool_calls_map.entry(index).or_insert_with(|| ToolCall {
-                    id: String::new(),
-                    type_field: "function".to_string(),
-                    function: FunctionCall {
-                        name: String::new(),
-                        arguments: String::new(),
-                    },
-                });
-
-                if let Some(id) = tc_delta["id"].as_str() {
-                    entry.id.push_str(id);
-                }
-                if let Some(name) = tc_delta["function"]["name"].as_str() {
-                    entry.function.name.push_str(name);
-                }
-                if let Some(args) = tc_delta["function"]["arguments"].as_str() {
-                    entry.function.arguments.push_str(args);
-                }
-            }
         }
     }
-
-    // After streaming is finished assemble the tool calls
-    let full_tool_calls = if tool_calls_map.is_empty() {
-        None
-    } else {
-        let mut sort_buffer: Vec<(usize, ToolCall)> = tool_calls_map.into_iter().collect();
-        sort_buffer.sort_by_key(|(i, _)| *i);
-        Some(sort_buffer.into_iter().map(|(_, tc)| tc).collect())
-    };
 
     let message = Message {
         role: Role::Assistant,
         model: Some(AppConfig::config().model.name),
-        reasoning: if full_reasoning.is_empty() {
-            None
-        } else {
-            Some(full_reasoning)
-        },
-        content: if full_content.is_empty() {
-            None
-        } else {
-            Some(full_content)
-        },
-        tool_calls: full_tool_calls,
+        reasoning: (!full_reasoning.is_empty()).then_some(full_reasoning),
+        content: (!full_content.is_empty()).then_some(full_content),
+        tool_calls: collect_tool_calls(tool_calls_map),
         tool_call_id: None,
         usage,
         time: Some(MessageTime::Range(completion_start_time, Local::now())),
     };
 
     Ok(Completion::Completed(message))
+}
+
+fn parse_reasoning(message_data: &Value) -> Option<String> {
+    if let Some(reasoning) = message_data["reasoning"].as_str()
+        && !reasoning.is_empty()
+    {
+        Some(reasoning.to_string())
+    } else if let Some(reasoning) = message_data["reasoning_content"].as_str()
+        && !reasoning.is_empty()
+    {
+        Some(reasoning.to_string())
+    } else {
+        None
+    }
+}
+
+fn parse_content(message_data: &Value) -> Option<String> {
+    if let Some(content) = message_data["content"].as_str()
+        && !content.is_empty()
+    {
+        Some(content.to_string())
+    } else {
+        None
+    }
+}
+
+fn parse_tool_calls(message_data: &Value) -> Option<Vec<ToolCall>> {
+    let mut tool_calls_map = HashMap::new();
+    parse_tool_call_deltas(message_data, &mut tool_calls_map);
+    collect_tool_calls(tool_calls_map)
+}
+
+fn parse_tool_call_deltas(
+    message_data: &Value,
+    tool_calls_map: &mut HashMap<usize, ToolCall>,
+) -> bool {
+    let Some(tc_deltas) = message_data["tool_calls"]
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+    else {
+        return false;
+    };
+
+    for (i, tc_delta) in tc_deltas.iter().enumerate() {
+        let index = tc_delta["index"]
+            .as_u64()
+            .map(|idx| idx as usize)
+            .unwrap_or(i);
+        let entry = tool_calls_map.entry(index).or_insert_with(|| ToolCall {
+            id: String::new(),
+            type_field: "function".to_string(),
+            function: FunctionCall {
+                name: String::new(),
+                arguments: String::new(),
+            },
+        });
+
+        if let Some(id) = tc_delta["id"].as_str() {
+            entry.id.push_str(id);
+        }
+        if let Some(type_field) = tc_delta["type"].as_str()
+            && !type_field.is_empty()
+        {
+            entry.type_field = type_field.to_string();
+        }
+        if let Some(name) = tc_delta["function"]["name"].as_str() {
+            entry.function.name.push_str(name);
+        }
+        if let Some(args) = tc_delta["function"]["arguments"].as_str() {
+            entry.function.arguments.push_str(args);
+        }
+    }
+
+    true
+}
+
+fn collect_tool_calls(tool_calls_map: HashMap<usize, ToolCall>) -> Option<Vec<ToolCall>> {
+    if tool_calls_map.is_empty() {
+        return None;
+    }
+
+    let mut sort_buffer: Vec<(usize, ToolCall)> = tool_calls_map.into_iter().collect();
+    sort_buffer.sort_by_key(|(i, _)| *i);
+    Some(sort_buffer.into_iter().map(|(_, tc)| tc).collect())
+}
+
+fn parse_usage(content: &Value) -> Option<TokenUsage> {
+    if let Ok(usage) = serde_json::from_value(content["usage"].clone()) {
+        usage
+    } else {
+        None
+    }
 }
