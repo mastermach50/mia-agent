@@ -1,6 +1,4 @@
-use anyhow::Context;
 use anyhow::Result;
-use anyhow::bail;
 use chrono::DateTime;
 use chrono::Local;
 use itertools::Itertools;
@@ -9,8 +7,6 @@ use rust_decimal::Decimal;
 use std::collections::HashMap;
 use std::env::consts::ARCH;
 use std::env::consts::OS;
-use std::fmt;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
@@ -28,11 +24,12 @@ mod openrouter;
 
 /// Information about a single model
 /// used internally to store data obtained from /models and /model/{id}
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Model {
     pub id: String,
     pub name: String,
     pub context: u64,
+    #[allow(unused)]
     pub max_output_tokens: u64,
     pub vision_capable: bool,
     pub pricing: Option<ModelPricing>,
@@ -430,6 +427,7 @@ impl ProviderRegistry {
     }
 
     /// Get a provider from their id
+    #[allow(unused)]
     pub fn by_id(id: &str) -> Option<Arc<dyn Provider>> {
         if let Some(provider) = Self::global().get(id) {
             return Some(provider.to_owned());

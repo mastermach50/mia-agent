@@ -3,9 +3,8 @@ use std::{sync::Arc, time::Duration};
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
-    Frame, layout::{Constraint, Direction, Layout, Rect}, style::{Style, Styled, Stylize}, text::{Line, Span, ToLine}, widgets::{Block, Borders, List, ListItem, ListState, Widget},
+    Frame, layout::{Constraint, Direction, Layout}, style::{Style, Styled, Stylize}, text::{Line, Span}, widgets::{Block, Borders, List, ListItem, ListState},
 };
-use rust_decimal::Decimal;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use toml_edit::value;
 
@@ -320,7 +319,7 @@ impl ModelPickerState {
     }
 }
 
-fn get_model_list_item(model: &Model, width: u16) -> ListItem {
+fn get_model_list_item(model: &Model, width: u16) -> ListItem<'_> {
     let name = Span::from(model.name.clone());
     let pricing = if let Some(pricing) = &model.pricing {
         let input_mtok_style = match pricing.input_mtok().as_f64() {

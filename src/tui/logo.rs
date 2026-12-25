@@ -1,5 +1,5 @@
 use ratatui::{
-    style::{Color, Stylize}, text::{Line, Span},
+    style::Stylize, text::{Line, Span},
 };
 
 use crate::{providers::ProviderRegistry, tui::colors::{ACCENT0, ACCENT1}};
@@ -11,18 +11,21 @@ pub fn get_logo(state: &AppState) -> Vec<Line<'static>> {
     let provider_name = provider.name();
     let model_name = config.model.name;
     let reasoning = config.model.reasoning;
-    let context = if state.context != 0 {
-        format!("{}", state.context)
+    
+    let context = if state.model.context != 0 {
+        format!("{}", state.model.context)
     } else {
         "Unknown".to_string()
     };
+    
+    let vision = state.model.vision_capable;
 
     let logo = format!(
         "
     ██┐     ██┐ ██┐   ██┐     Provider : {provider_name}
     ████┐ ████│ ██│ ██┌─██┐   Model    : {model_name}:{reasoning}
     ██┌─██┌─██│ ██│ ██████│   Context  : {context}
-    ██│ └─┘ ██│ ██│ ██┌─██│
+    ██│ └─┘ ██│ ██│ ██┌─██│   Vision   : {vision}
     └─┘     └─┘ └─┘ └─┘ └─┘
     "
     );

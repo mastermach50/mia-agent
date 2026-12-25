@@ -47,8 +47,8 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
     }
 
     if state.completion_tokens > 0 && state.prompt_tokens > 0 {
-        let context_perc_stylized = if state.context != 0 {
-            let context_percent: f32 = state.total_tokens as f32 / state.context as f32 * 100.0;
+        let context_perc_stylized = if state.model.context != 0 {
+            let context_percent: f32 = state.total_tokens as f32 / state.model.context as f32 * 100.0;
             let context_perc_str = format!("[{:.3}%]", context_percent);
 
             if context_percent < 75.0 {

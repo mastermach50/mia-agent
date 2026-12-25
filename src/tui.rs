@@ -27,7 +27,7 @@ use textwrap::WordSplitter;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
-    agent_loop::{AgentEvent, AgentHandle, PermissionRequest}, agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry}, config::AppConfig, providers::{Message, MessageTime, ProviderRegistry, Role, Status}, sessions::Session, system_prompt::tui_system_prompt, tui::{
+    agent_loop::{AgentEvent, AgentHandle, PermissionRequest}, agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry}, config::AppConfig, providers::{Message, MessageTime, Model, ProviderRegistry, Role, Status}, sessions::Session, system_prompt::tui_system_prompt, tui::{
         colors::{BLUE, GREEN, HARNESS, MIA, RED, USER, YELLOW}, logo::get_logo, splash_screen::draw_splash_screen, statusbar::{SPINNER_FRAMES, create_bottom_statusbar, create_top_statusbar},
     },
 };
@@ -74,9 +74,9 @@ pub async fn run(start_type: StartType) -> Result<()> {
         .model(&AppConfig::config().model.name)
         .await
     {
-        Ok(modelinfo) => {
-            if let Some(modelinfo) = modelinfo {
-                state.context = modelinfo.context;
+        Ok(model) => {
+            if let Some(model) = model {
+                state.model = model;
             } else {
                 bail!("Could not find specified model");
             }
@@ -162,7 +162,7 @@ struct AppState {
 
     plan_mode: bool,
     session: Session,
-    context: u64,
+    model: Model,
     agent_handle: AgentHandle,
     agent_event_rx: UnboundedReceiver<AgentEvent>,
     bg_event_tx: UnboundedSender<AgentEvent>,
@@ -211,7 +211,7 @@ impl AppState {
             term_size,
             plan_mode: false,
             session: Session::default(),
-            context: 0,
+            model: Model::default(),
             agent_handle,
             agent_event_rx,
             bg_event_tx,
