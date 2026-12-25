@@ -82,7 +82,7 @@ async fn main() -> Result<()> {
                 }
             }
         },
-        cli::SubCommands::ModelPicker => {
+        cli::SubCommands::Model => {
             model_picker::model_picker().await?;
         }
 
