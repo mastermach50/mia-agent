@@ -19,7 +19,7 @@ pub enum SubCommands {
         sub_command: MemorySubCommands,
     },
 
-    /// Model commands
+    /// Select the LLM to use for the agent
     #[command(visible_alias = "models")]
     Model,
 

@@ -4,7 +4,7 @@ use std::fs::{self, File};
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use crossterm::style::Stylize;
+use crossterm::style::{Stylize, available_color_count};
 use env_logger::Env;
 use tabled::{Table, settings::Style};
 
@@ -82,7 +82,7 @@ async fn main() -> Result<()> {
                 }
             }
         },
-        cli::SubCommands::Model => {
+        cli::SubCommands::ModelPicker => {
             model_picker::model_picker().await?;
         }
 
@@ -143,6 +143,14 @@ async fn main() -> Result<()> {
                 " ".green(),
                 "(is a green check visible?)".italic().dark_grey()
             );
+            println!(
+                "Truecolor: {}",
+                if available_color_count() == u16::MAX {
+                    "yes".green()
+                } else {
+                    "no".red()
+                }
+            )
         }
         cli::SubCommands::Bootleg { sub_command } => match sub_command {
             cli::BootlegSubCommands::Login => {
