@@ -2,9 +2,9 @@
 - Mouse selection
 - Command completion
 - Make output of each tool call appear right after its message
-- TPS calculation
 ## Bug
 - Short messages won't have duration display
+- TPS measurements are wrong if there is some waiting either for http or permission
 
 # Short Term
 ## Tools
@@ -19,7 +19,6 @@
 - Make session pruning
 - Context compression
 - Ultra light mode
-- Model picker UI
 - Auxillary model config
 - Custom config defined providers
 

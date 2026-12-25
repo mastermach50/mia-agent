@@ -58,12 +58,13 @@ enum FetchStatus {
 }
 
 #[derive(Clone)]
-struct DataItem {
+struct ProviderDataItem {
     provider: Arc<dyn Provider>,
     name: String,
     available: Result<(), String>,
     models: Vec<Model>,
     models_fetched: FetchStatus,
+    model_list_state: ListState,
 }
 
 enum ModelPickerEvent {
@@ -71,14 +72,13 @@ enum ModelPickerEvent {
 }
 
 struct ModelPickerState {
-    data: Vec<DataItem>,
+    providers: Vec<ProviderDataItem>,
 
     tx: UnboundedSender<ModelPickerEvent>,
     rx: UnboundedReceiver<ModelPickerEvent>,
 
     selected_col: u32,
     provider_list_state: ListState,
-    model_list_state: ListState,
 
     redraw: bool,
     quit: bool,
@@ -87,27 +87,27 @@ struct ModelPickerState {
 
 impl ModelPickerState {
     fn new() -> Self {
-        let mut data = Vec::new();
+        let mut providers = Vec::new();
         ProviderRegistry::all().into_iter().for_each(|p| {
-            data.push(DataItem {
+            providers.push(ProviderDataItem {
                 provider: p.to_owned(),
                 name: p.name().to_string(),
                 available: p.is_available(),
                 models: Vec::new(),
                 models_fetched: FetchStatus::NotFetched,
+                model_list_state: ListState::default().with_selected(Some(0)),
             });
         });
         let (tx, rx) = mpsc::unbounded_channel();
 
         Self {
-            data,
+            providers,
 
             tx,
             rx,
 
             selected_col: 0,
             provider_list_state: ListState::default().with_selected(Some(0)),
-            model_list_state: ListState::default().with_selected(Some(0)),
 
             redraw: false,
             quit: false,
@@ -117,10 +117,10 @@ impl ModelPickerState {
 
     fn update(&mut self) -> Result<()> {
         let selected_provider_idx = self.provider_list_state.selected().unwrap_or_default();
-        let dataitem = &mut self.data[selected_provider_idx];
+        let provider_data = &mut self.providers[selected_provider_idx];
 
-        if dataitem.models_fetched == FetchStatus::NotFetched {
-            let provider = dataitem.provider.clone();
+        if provider_data.models_fetched == FetchStatus::NotFetched {
+            let provider = provider_data.provider.clone();
             let tx = self.tx.clone();
             tokio::spawn(async move {
                 let _ = tx.send(ModelPickerEvent::FetchedModels(
@@ -128,7 +128,7 @@ impl ModelPickerState {
                     provider.models().await,
                 ));
             });
-            dataitem.models_fetched = FetchStatus::Fetching;
+            provider_data.models_fetched = FetchStatus::Fetching;
         }
 
         Ok(())
@@ -153,13 +153,13 @@ impl ModelPickerState {
 
         // Providers
         let providers_list = self
-            .data
+            .providers
             .iter()
-            .map(|dataitem| {
-                if dataitem.available.is_ok() {
-                    ListItem::new(dataitem.name.as_str())
+            .map(|provider_data| {
+                if provider_data.available.is_ok() {
+                    ListItem::new(provider_data.name.as_str())
                 } else {
-                    ListItem::new(dataitem.name.as_str().italic().gray())
+                    ListItem::new(provider_data.name.as_str().italic().gray())
                 }
             })
             .collect::<Vec<ListItem>>();
@@ -178,8 +178,8 @@ impl ModelPickerState {
         frame.render_stateful_widget(widget, providers_area, &mut self.provider_list_state);
 
         // Models
-        let selected_provider =
-            self.data[self.provider_list_state.selected().unwrap_or_default()].clone();
+        let mut selected_provider =
+            self.providers[self.provider_list_state.selected().unwrap_or_default()].clone();
         let models_list: Vec<ListItem> = if selected_provider.available.is_ok() {
             match selected_provider.models_fetched {
                 FetchStatus::Fetched if !selected_provider.models.is_empty() => selected_provider
@@ -219,14 +219,17 @@ impl ModelPickerState {
                 unselected_col_highlight_style
             });
 
-        frame.render_stateful_widget(widget, models_area, &mut self.model_list_state);
+        frame.render_stateful_widget(widget, models_area, &mut selected_provider.model_list_state);
     }
 
     fn submit(&mut self) -> Result<()> {
         let selected_provider_idx = self.provider_list_state.selected().unwrap();
-        let selected_model_idx = self.model_list_state.selected().unwrap();
+        let selected_model_idx = self.providers[selected_provider_idx]
+            .model_list_state
+            .selected()
+            .unwrap();
 
-        let item = &self.data[selected_provider_idx];
+        let item = &self.providers[selected_provider_idx];
 
         if item.available.is_ok()
             && let Some(model) = item.models.get(selected_model_idx)
@@ -255,14 +258,18 @@ impl ModelPickerState {
                     if self.selected_col == 0 {
                         self.provider_list_state.select_previous();
                     } else if self.selected_col == 1 {
-                        self.model_list_state.select_previous();
+                        self.providers[self.provider_list_state.selected().unwrap()]
+                            .model_list_state
+                            .select_previous();
                     }
                 }
                 (KeyModifiers::NONE, KeyCode::Down) => {
                     if self.selected_col == 0 {
                         self.provider_list_state.select_next();
                     } else if self.selected_col == 1 {
-                        self.model_list_state.select_next();
+                        self.providers[self.provider_list_state.selected().unwrap()]
+                            .model_list_state
+                            .select_next();
                     }
                 }
                 (KeyModifiers::NONE, KeyCode::Left) => {
@@ -292,7 +299,7 @@ impl ModelPickerState {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 ModelPickerEvent::FetchedModels(provider_id, models) => {
-                    self.data.iter_mut().for_each(|item| {
+                    self.providers.iter_mut().for_each(|item| {
                         if item.provider.id() == provider_id {
                             match models.as_ref() {
                                 Ok(models) => {
