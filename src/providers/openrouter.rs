@@ -1,5 +1,6 @@
 use std::{
     env::{self},
+    str::FromStr,
     sync::OnceLock,
 };
 
@@ -8,14 +9,15 @@ use reqwest::{
     Client, StatusCode,
     header::{AUTHORIZATION, HeaderMap, HeaderValue, REFERER, USER_AGENT},
 };
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent_tools::{PermissionClass, ToolRegistry},
     providers::{
-        Completion, History, Model, PartialMessageCallback, Provider, StatusCallback, mia_referrer,
-        mia_user_agent, openai_compat,
+        Completion, History, Model, ModelPricing, PartialMessageCallback, Provider, StatusCallback,
+        mia_referrer, mia_user_agent, openai_compat,
     },
 };
 
@@ -68,26 +70,7 @@ impl Provider for OpenRouter {
         let mut models: Vec<Model> = Vec::new();
 
         for model in data {
-            let arch = model["architecture"]
-                .as_object()
-                .cloned()
-                .unwrap_or_default();
-            let input_modalities = arch["input_modalities"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            models.push(Model {
-                id: model["id"].as_str().unwrap_or_default().to_string(),
-                name: model["name"].as_str().unwrap_or_default().to_string(),
-                context: model["context_length"].as_u64().unwrap_or_default(),
-                max_output_tokens: model["top_provider"]
-                    .as_object()
-                    .unwrap_or(&serde_json::Map::new())["max_completion_tokens"]
-                    .as_u64()
-                    .unwrap_or_default(),
-                vision_capable: input_modalities.contains(&json!("image")),
-                pricing: None,
-            });
+            models.push(parse_model_data(&model));
         }
 
         Ok(models)
@@ -107,29 +90,9 @@ impl Provider for OpenRouter {
         }
 
         let json: Value = response.json().await?;
-        let model = json["data"].as_object().unwrap();
+        let model = json["data"].clone();
 
-        let arch = model["architecture"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        let input_modalities = arch["input_modalities"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-
-        Ok(Some(Model {
-            id: model["id"].as_str().unwrap_or_default().to_string(),
-            name: model["name"].as_str().unwrap_or_default().to_string(),
-            context: model["context_length"].as_u64().unwrap_or_default(),
-            max_output_tokens: model["top_provider"]
-                .as_object()
-                .unwrap_or(&serde_json::Map::new())["max_completion_tokens"]
-                .as_u64()
-                .unwrap_or_default(),
-            vision_capable: input_modalities.contains(&json!("image")),
-            pricing: None,
-        }))
+        Ok(Some(parse_model_data(&model)))
     }
     async fn completion(
         &self,
@@ -205,6 +168,40 @@ impl OpenRouter {
     }
 }
 
+fn parse_model_data(model: &Value) -> Model {
+    let arch = model["architecture"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let input_modalities = arch["input_modalities"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+
+    let pricing = if let Ok(input) =
+        Decimal::from_str(model["pricing"]["prompt"].as_str().unwrap_or_default())
+        && let Ok(output) =
+            Decimal::from_str(model["pricing"]["completion"].as_str().unwrap_or_default())
+    {
+        Some(ModelPricing { input, output })
+    } else {
+        None
+    };
+
+    Model {
+        id: model["id"].as_str().unwrap_or_default().to_string(),
+        name: model["name"].as_str().unwrap_or_default().to_string(),
+        context: model["context_length"].as_u64().unwrap_or_default(),
+        max_output_tokens: model["top_provider"]
+            .as_object()
+            .unwrap_or(&serde_json::Map::new())["max_completion_tokens"]
+            .as_u64()
+            .unwrap_or_default(),
+        vision_capable: input_modalities.contains(&json!("image")),
+        pricing,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -222,7 +219,7 @@ mod tests {
     async fn get_models() {
         ProviderRegistry::init();
         AppConfig::config();
-        let openrouter = ProviderRegistry::current();
+        let openrouter = ProviderRegistry::by_id("openrouter").unwrap();
         println!("{:?}", openrouter.models().await.unwrap());
     }
 
@@ -230,8 +227,14 @@ mod tests {
     async fn get_single_model() {
         ProviderRegistry::init();
         AppConfig::config();
-        let openrouter = ProviderRegistry::current();
-        println!("{:?}", openrouter.model("morph/reflex").await.unwrap());
+        let openrouter = ProviderRegistry::by_id("openrouter").unwrap();
+        println!(
+            "{:?}",
+            openrouter
+                .model("deepseek/deepseek-v4.1-flash-1214")
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -241,7 +244,7 @@ mod tests {
         ProviderRegistry::init();
         ToolRegistry::init();
         AppConfig::config();
-        let openrouter = ProviderRegistry::current();
+        let openrouter = ProviderRegistry::by_id("openrouter").unwrap();
         let _completion = openrouter
             .completion(
                 "qwen/qwen4-35b-a3b",

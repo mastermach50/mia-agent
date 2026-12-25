@@ -3,11 +3,9 @@ use std::{sync::Arc, time::Duration};
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
-    Frame,
-    layout::{Constraint, Direction, Layout},
-    style::{Style, Stylize},
-    widgets::{Block, Borders, List, ListItem, ListState},
+    Frame, layout::{Constraint, Direction, Layout, Rect}, style::{Style, Styled, Stylize}, text::{Line, Span, ToLine}, widgets::{Block, Borders, List, ListItem, ListState, Widget},
 };
+use rust_decimal::Decimal;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use toml_edit::value;
 
@@ -49,7 +47,7 @@ pub async fn model_picker() -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum FetchStatus {
     NotFetched,
     Fetching,
@@ -95,7 +93,7 @@ impl ModelPickerState {
                 available: p.is_available(),
                 models: Vec::new(),
                 models_fetched: FetchStatus::NotFetched,
-                model_list_state: ListState::default().with_selected(Some(0)),
+                model_list_state: ListState::default(),
             });
         });
         let (tx, rx) = mpsc::unbounded_channel();
@@ -138,15 +136,13 @@ impl ModelPickerState {
         let chunks = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([
-                Constraint::Percentage(20),
-                Constraint::Percentage(50),
                 Constraint::Percentage(30),
+                Constraint::Percentage(70),
             ])
             .split(frame.area());
 
         let providers_area = chunks[0];
         let models_area = chunks[1];
-        let info_area = chunks[2];
 
         let selected_col_highlight_style = Style::default().blue().reversed();
         let unselected_col_highlight_style = Style::default().reversed();
@@ -185,7 +181,7 @@ impl ModelPickerState {
                 FetchStatus::Fetched if !selected_provider.models.is_empty() => selected_provider
                     .models
                     .iter()
-                    .map(|m| ListItem::new(m.name.as_str()))
+                    .map(|m| get_model_list_item(m, models_area.width))
                     .collect::<Vec<ListItem>>(),
                 FetchStatus::Fetched => {
                     vec![ListItem::from("No models found".italic())]
@@ -276,8 +272,11 @@ impl ModelPickerState {
                     self.selected_col = self.selected_col.saturating_sub(1);
                 }
                 (KeyModifiers::NONE, KeyCode::Right) => {
-                    self.selected_col += 1;
-                    self.selected_col = self.selected_col.clamp(0, 2);
+                    let selected_provider = &self.providers[self.provider_list_state.selected().unwrap_or_default()];
+                    if selected_provider.models_fetched == FetchStatus::Fetched {
+                        self.selected_col += 1;
+                        self.selected_col = self.selected_col.clamp(0, 2);
+                    }
                 }
                 (KeyModifiers::NONE, KeyCode::Esc) => {
                     self.quit = true;
@@ -305,6 +304,7 @@ impl ModelPickerState {
                                 Ok(models) => {
                                     item.models_fetched = FetchStatus::Fetched;
                                     item.models = models.clone();
+                                    item.model_list_state = ListState::default().with_selected(Some(0));
                                 }
                                 _ => {
                                     item.models_fetched = FetchStatus::Failed;
@@ -318,4 +318,31 @@ impl ModelPickerState {
         }
         Ok(())
     }
+}
+
+fn get_model_list_item(model: &Model, width: u16) -> ListItem {
+    let name = Span::from(model.name.clone());
+    let pricing = if let Some(pricing) = &model.pricing {
+        let input_mtok_style = match pricing.input_mtok().as_f64() {
+             1.0.. => Style::default().red(),
+             0.5..1.0 => Style::default().yellow(),
+             _ => Style::default()
+        };
+        let output_mtok_style = match pricing.output_mtok().as_f64() {
+             1.0.. => Style::default().red(),
+             0.5..1.0 => Style::default().yellow(),
+             _ => Style::default()
+        };
+        let input = format!("↑{:.3}", pricing.input_mtok().round_dp(3)).set_style(input_mtok_style);
+        let output = format!("↓{:.3}", pricing.output_mtok().round_dp(3)).set_style(output_mtok_style);
+        Line::from(vec![input, "/".into(), output])
+    } else {
+        Line::default()
+    };
+
+    let gap = " ".repeat((width as usize).saturating_sub(name.width() + pricing.width() + 1));
+
+    let mut spans = vec![name, gap.into()];
+    spans.extend(pricing.spans);
+    ListItem::new(Line::from(spans))
 }

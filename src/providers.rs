@@ -1,11 +1,16 @@
+use anyhow::Context;
 use anyhow::Result;
+use anyhow::bail;
 use chrono::DateTime;
 use chrono::Local;
 use itertools::Itertools;
 use reqwest::header::HeaderValue;
+use rust_decimal::Decimal;
 use std::collections::HashMap;
 use std::env::consts::ARCH;
 use std::env::consts::OS;
+use std::fmt;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
@@ -33,13 +38,20 @@ pub struct Model {
     pub pricing: Option<ModelPricing>,
 }
 
-/// The pricing of a model in micro cents per million tokens
+/// The price per token
 #[derive(Debug, Clone)]
 pub struct ModelPricing {
-    pub input_mcents: u64,
-    pub output_mcents: u64,
-    pub cache_input_mcents: u64,
-    pub cache_write_mcents: u64,
+    pub input: Decimal,
+    pub output: Decimal,
+}
+
+impl ModelPricing {
+    pub fn input_mtok(&self) -> Decimal {
+        (self.input * Decimal::new(1_000_000, 0)).normalize()
+    }
+    pub fn output_mtok(&self) -> Decimal {
+        (self.output * Decimal::new(1_000_000, 0)).normalize()
+    }
 }
 
 /// The role that a message can have.
