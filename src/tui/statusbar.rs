@@ -7,7 +7,13 @@ use ratatui::{
 };
 use rust_decimal::Decimal;
 
-use crate::{config::AppConfig, tui::AppState};
+use crate::{
+    config::AppConfig,
+    tui::{
+        AppState,
+        colors::{BLUE, GREEN, RED, YELLOW},
+    },
+};
 
 pub const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -23,21 +29,21 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
     if !state.status.is_empty() {
         if state.permission_request.is_none() {
             statusbar = statusbar
-                .title(Line::from(SPINNER_FRAMES[state.spinner_idx].green()).left_aligned());
+                .title(Line::from(SPINNER_FRAMES[state.spinner_idx].fg(GREEN)).left_aligned());
         }
 
-        statusbar = statusbar.title(Line::from(state.status.to_string().yellow()).left_aligned());
+        statusbar = statusbar.title(Line::from(state.status.to_string().fg(YELLOW)).left_aligned());
     };
 
     if state.yolo {
-        statusbar = statusbar.title(Line::from("[yolo]".red()).left_aligned());
+        statusbar = statusbar.title(Line::from("[yolo]".fg(RED)).left_aligned());
     }
 
     if let Some(start_time) = state.agent_turn_start_time {
         let elapsed_secs = start_time.elapsed().as_secs();
         let readable = humantime::format_duration(Duration::from_secs(elapsed_secs));
 
-        statusbar = statusbar.title(readable.to_string().blue().into_right_aligned_line());
+        statusbar = statusbar.title(readable.to_string().fg(BLUE).into_right_aligned_line());
     }
 
     if state.completion_tokens > 0 && state.prompt_tokens > 0 {
@@ -46,35 +52,35 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
             let context_perc_str = format!("[{:.3}%]", context_percent);
 
             if context_percent < 75.0 {
-                context_perc_str.blue()
+                context_perc_str.fg(BLUE)
             } else if (75.0..90.0).contains(&context_percent) {
-                context_perc_str.yellow()
+                context_perc_str.fg(YELLOW)
             } else {
-                context_perc_str.red()
+                context_perc_str.fg(RED)
             }
         } else {
             Span::default()
         };
-        
+
         let cost = if state.total_cost > Decimal::ZERO {
-            format!("[${}]", state.total_cost).blue()
+            format!("[${}]", state.total_cost).fg(BLUE)
         } else {
             Span::default()
         };
 
         statusbar = statusbar.title(
             Line::from(vec![
-                "(".yellow(),
-                "↑".green(),
-                state.prompt_tokens.to_string().blue(),
-                "|".yellow(),
-                "↓".green(),
-                state.completion_tokens.to_string().blue(),
-                "|".yellow(),
-                "≈".green(),
-                state.total_tokens.to_string().blue(),
+                "(".fg(YELLOW),
+                "↑".fg(GREEN),
+                state.prompt_tokens.to_string().fg(BLUE),
+                "|".fg(YELLOW),
+                "↓".fg(GREEN),
+                state.completion_tokens.to_string().fg(BLUE),
+                "|".fg(YELLOW),
+                "≈".fg(GREEN),
+                state.total_tokens.to_string().fg(BLUE),
                 context_perc_stylized,
-                ")".yellow(),
+                ")".fg(YELLOW),
                 cost,
             ])
             .right_aligned(),
@@ -90,22 +96,22 @@ pub fn create_bottom_statusbar(state: &AppState) -> Block<'static> {
         .borders(Borders::TOP);
 
     let mode = if state.plan_mode {
-        " Plan ".black().on_blue()
+        " Plan ".black().bold().bg(BLUE)
     } else {
-        " Build ".black().on_yellow()
+        " Build ".black().bold().bg(YELLOW)
     };
 
     let cwd = std::env::current_dir()
         .unwrap()
         .to_string_lossy()
         .to_string();
-    statusbar = statusbar.title(vec![mode, " ".into(), Span::from(cwd).green()]);
+    statusbar = statusbar.title(vec![mode, " ".into(), Span::from(cwd).fg(GREEN)]);
 
     let provider = AppConfig::config().model.provider;
     let model = AppConfig::config().model.name;
     let reasoning = AppConfig::config().model.reasoning;
     statusbar = statusbar
-        .title(Line::from(format!("{provider}/{model}:{reasoning}").yellow()).right_aligned());
+        .title(Line::from(format!("{provider}/{model}:{reasoning}").fg(YELLOW)).right_aligned());
 
     statusbar
 }

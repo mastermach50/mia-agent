@@ -2,7 +2,7 @@ use ratatui::{
     style::{Color, Stylize}, text::{Line, Span},
 };
 
-use crate::providers::ProviderRegistry;
+use crate::{providers::ProviderRegistry, tui::colors::{ACCENT0, ACCENT1}};
 use crate::{config::AppConfig, tui::AppState};
 
 pub fn get_logo(state: &AppState) -> Vec<Line<'static>> {
@@ -32,9 +32,9 @@ pub fn get_logo(state: &AppState) -> Vec<Line<'static>> {
         let mut colored_line = Line::default();
         for ch in line.chars() {
             let colored_char: Span<'static> = if ['█', '▄', '▀'].contains(&ch) {
-                ch.to_string().magenta()
+                ch.to_string().fg(ACCENT0)
             } else if ['─', '│', '┘', '└', '┌', '┐', '╷', '╶'].contains(&ch) {
-                ch.to_string().light_green()
+                ch.to_string().fg(ACCENT1)
             } else {
                 ch.to_string().into()
             };

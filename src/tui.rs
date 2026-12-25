@@ -1,5 +1,5 @@
 use std::{
-    borrow::Cow, io, time::{Duration, Instant},
+    borrow::Cow, time::{Duration, Instant},
 };
 
 use ansi_to_tui::IntoText;
@@ -15,12 +15,7 @@ use crossterm::{
     terminal::supports_keyboard_enhancement,
 };
 use ratatui::{
-    Frame,
-    buffer::Buffer,
-    layout::{Constraint, Direction, Layout, Rect},
-    style::{Style, Stylize},
-    text::{Line, Span, Text},
-    widgets::{
+    Frame, buffer::Buffer, layout::{Constraint, Direction, Layout, Rect}, style::{Style, Stylize}, text::{Line, Span, Text}, widgets::{
         Block, BorderType, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
         Widget, Wrap,
     },
@@ -33,7 +28,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
     agent_loop::{AgentEvent, AgentHandle, PermissionRequest}, agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry}, config::AppConfig, providers::{Message, MessageTime, ProviderRegistry, Role, Status}, sessions::Session, system_prompt::tui_system_prompt, tui::{
-        colors::{reset_palette, set_catppuccin_mocha}, logo::get_logo, splash_screen::draw_splash_screen, statusbar::{SPINNER_FRAMES, create_bottom_statusbar, create_top_statusbar},
+        colors::{BLUE, GREEN, HARNESS, MIA, RED, USER, YELLOW}, logo::get_logo, splash_screen::draw_splash_screen, statusbar::{SPINNER_FRAMES, create_bottom_statusbar, create_top_statusbar},
     },
 };
 
@@ -300,11 +295,11 @@ impl AppState {
             frame.render_widget(&self.input, input_area);
         } else {
             let keys = Line::from(vec![
-                "[y Approve]".on_green().black(),
+                "[y Approve]".bg(GREEN).black(),
                 " ".into(),
-                "[n Reject]".on_red().black(),
+                "[n Reject]".bg(RED).black(),
                 " ".into(),
-                "[Ctrl-c Cancel]".yellow(),
+                "[Ctrl-c Cancel]".fg(YELLOW),
             ]);
             frame.render_widget(keys, input_area);
         }
@@ -489,9 +484,9 @@ impl AppState {
         let mut footer_lines: Vec<Line<'static>> = Vec::new();
 
         let username = match msg.role {
-            Role::Assistant => "Mia".cyan(),
-            Role::Harness => "Harness".light_blue(),
-            Role::User => AppConfig::config().tui.username.green(),
+            Role::Assistant => "Mia".fg(MIA),
+            Role::Harness => "Harness".fg(HARNESS),
+            Role::User => AppConfig::config().tui.username.fg(USER),
             Role::ToolOutput => {
                 if !AppConfig::config().tui.show_tool_output {
                     return Vec::new();
@@ -541,7 +536,7 @@ impl AppState {
 
                 for chunk in chunks {
                     content_lines
-                        .push(Line::from(vec!["┃ ".magenta(), chunk.dark_gray().italic()]));
+                        .push(Line::from(vec!["┃ ".fg(MIA), chunk.dark_gray().italic()]));
                 }
             } else {
                 header_lines[0].push_span(" Thinking...".dark_gray().italic());
@@ -573,7 +568,7 @@ impl AppState {
                 let args = tool_call.function.arguments;
                 let icon = ToolRegistry::tool_icon(&name);
                 let short = ToolRegistry::tool_short(&name, &args);
-                content_lines.push(Line::from(format!("[ {icon} {name}: {short} ]")).blue());
+                content_lines.push(Line::from(format!("[ {icon} {name}: {short} ]")).fg(BLUE));
             }
         }
 
