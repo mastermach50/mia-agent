@@ -1,6 +1,5 @@
 use ratatui::{
-    style::Stylize,
-    text::{Line, Span},
+    style::{Color, Stylize}, text::{Line, Span},
 };
 
 use crate::providers::ProviderRegistry;

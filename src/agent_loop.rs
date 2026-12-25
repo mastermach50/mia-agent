@@ -346,6 +346,7 @@ pub async fn run_agent(
         tool_calls: None,
         tool_call_id: None,
         usage: None,
+        cost: None,
         time: Some(MessageTime::Range(turn_start_time, Local::now())),
     };
     history.add_message(turn_end_message.clone());

@@ -12,6 +12,7 @@
 - Stateful shell
 
 ## Other
+- Usage in partial messages
 - Model info store
 - Optional Local/Custom endpoint api key
 - Cost estimation

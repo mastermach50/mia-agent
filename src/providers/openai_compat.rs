@@ -6,6 +6,7 @@ use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
 use log::{trace, warn};
 use reqwest::{Client, StatusCode};
+use rust_decimal::{Decimal, prelude::FromPrimitive};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -86,6 +87,7 @@ pub async fn chat_completion(
             tool_calls: parse_tool_calls(&message_data),
             tool_call_id: None,
             usage: parse_usage(&content),
+            cost: parse_cost(&content),
             time: Some(MessageTime::Range(completion_start_time, Local::now())),
         };
 
@@ -97,6 +99,7 @@ pub async fn chat_completion(
     let mut full_reasoning = String::new();
     let mut tool_calls_map: HashMap<usize, ToolCall> = HashMap::new();
     let mut usage: Option<TokenUsage> = None;
+    let mut cost: Option<Decimal> = None;
 
     // Get the eventstream
     let mut event_stream = response.bytes_stream().eventsource();
@@ -136,6 +139,10 @@ pub async fn chat_completion(
 
         if let Some(u) = parse_usage(&chunk_json) {
             usage = Some(u);
+        }
+        
+        if let Some(c) = parse_cost(&chunk_json) {
+            cost = Some(c);
         }
 
         // Skip chunks without choices (e.g. the usage-only final chunk)
@@ -207,6 +214,7 @@ pub async fn chat_completion(
         tool_calls: collect_tool_calls(tool_calls_map),
         tool_call_id: None,
         usage,
+        cost,
         time: Some(MessageTime::Range(completion_start_time, Local::now())),
     };
 
@@ -300,6 +308,14 @@ fn collect_tool_calls(tool_calls_map: HashMap<usize, ToolCall>) -> Option<Vec<To
 fn parse_usage(content: &Value) -> Option<TokenUsage> {
     if let Ok(usage) = serde_json::from_value(content["usage"].clone()) {
         usage
+    } else {
+        None
+    }
+}
+
+fn parse_cost(content: &Value) -> Option<Decimal> {
+    if let Some(cost) = content["usage"]["cost"].as_f64() {
+        Decimal::from_f64(cost)
     } else {
         None
     }

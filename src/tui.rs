@@ -1,6 +1,5 @@
 use std::{
-    borrow::Cow,
-    time::{Duration, Instant},
+    borrow::Cow, io, time::{Duration, Instant},
 };
 
 use ansi_to_tui::IntoText;
@@ -27,21 +26,14 @@ use ratatui::{
     },
 };
 use ratatui_textarea::{TextArea, WrapMode};
+use rust_decimal::Decimal;
 use termimad::MadSkin;
 use textwrap::WordSplitter;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
-    agent_loop::{AgentEvent, AgentHandle, PermissionRequest},
-    agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry},
-    config::AppConfig,
-    providers::{Message, MessageTime, ProviderRegistry, Role, Status},
-    sessions::Session,
-    system_prompt::tui_system_prompt,
-    tui::{
-        logo::get_logo,
-        splash_screen::draw_splash_screen,
-        statusbar::{SPINNER_FRAMES, create_bottom_statusbar, create_top_statusbar},
+    agent_loop::{AgentEvent, AgentHandle, PermissionRequest}, agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry}, config::AppConfig, providers::{Message, MessageTime, ProviderRegistry, Role, Status}, sessions::Session, system_prompt::tui_system_prompt, tui::{
+        colors::{reset_palette, set_catppuccin_mocha}, logo::get_logo, splash_screen::draw_splash_screen, statusbar::{SPINNER_FRAMES, create_bottom_statusbar, create_top_statusbar},
     },
 };
 
@@ -51,6 +43,7 @@ mod shell_highlight;
 mod splash_screen;
 mod statusbar;
 mod tui_history;
+mod colors;
 
 const PLACEHOLDER: &str = "Type something...";
 const PLACEHOLDER_BUSY: &str = "Executing... Press Ctrl+C to cancel";
@@ -193,6 +186,7 @@ struct AppState {
     prompt_tokens: u64,
     completion_tokens: u64,
     total_tokens: u64,
+    total_cost: Decimal,
 
     agent_turn_start_time: Option<Instant>,
 
@@ -239,6 +233,7 @@ impl AppState {
             prompt_tokens: 0,
             completion_tokens: 0,
             total_tokens: 0,
+            total_cost: Decimal::ZERO,
             agent_turn_start_time: None,
             status: Status::Empty,
             spinner_idx: 0,
@@ -592,7 +587,11 @@ impl AppState {
                 && let Some(usage) = msg.usage.clone()
             {
                 let tps = (usage.completion_tokens as f64) / (secs as f64);
-                footer.push(format!("{tps:.2}tps").into());
+                footer.push(format!("{tps:.2}tps ").into());
+            }
+
+            if let Some(cost) = msg.cost {
+                footer.push(format!("${}", cost.normalize()).into());
             }
 
             footer_lines.push(Line::from(footer).dark_gray());
@@ -610,6 +609,7 @@ impl AppState {
         self.prompt_tokens = 0;
         self.completion_tokens = 0;
         self.total_tokens = 0;
+        self.total_cost = Decimal::ZERO;
 
         self.rendered_messages.push(get_logo(self));
         for message in &self.session.history.messages {
@@ -619,6 +619,10 @@ impl AppState {
                 self.prompt_tokens = usage.prompt_tokens;
                 self.completion_tokens += usage.completion_tokens;
                 self.total_tokens = usage.total_tokens;
+            }
+
+            if let Some(cost) = &message.cost {
+                self.total_cost += cost;
             }
         }
 
@@ -691,6 +695,7 @@ impl AppState {
         self.prompt_tokens = 0;
         self.completion_tokens = 0;
         self.total_tokens = 0;
+        self.total_cost = Decimal::ZERO;
         self.scroll_offset = 0;
         self.auto_scroll = true;
 
@@ -771,6 +776,11 @@ impl AppState {
                         self.total_tokens = usage.total_tokens;
                     }
 
+                    // Update Cost
+                    if let Some(cost) = &msg.cost {
+                        self.total_cost += cost;
+                    }
+
                     self.rendered_messages.push(self.render_message(&msg))
                 }
                 AgentEvent::PartialAssistantMessage(par_msg) => {
@@ -782,6 +792,7 @@ impl AppState {
                         tool_calls: None,
                         tool_call_id: None,
                         usage: None,
+                        cost: None,
                         time: Some(MessageTime::Range(Local::now(), Local::now())),
                     });
 

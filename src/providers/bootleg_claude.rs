@@ -1902,6 +1902,7 @@ fn parse_assistant_output(raw: &str, model: &str) -> Message {
         },
         tool_call_id: None,
         usage: None,
+        cost: None,
         time: None,
     }
 }
@@ -1941,6 +1942,7 @@ mod tests {
             }]),
             tool_call_id: None,
             usage: None,
+            cost: None,
             time: None,
         };
         let usage = estimate_usage(&"p".repeat(800), &msg);

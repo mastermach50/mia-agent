@@ -5,6 +5,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Borders},
 };
+use rust_decimal::Decimal;
 
 use crate::{config::AppConfig, tui::AppState};
 
@@ -54,6 +55,12 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
         } else {
             Span::default()
         };
+        
+        let cost = if state.total_cost > Decimal::ZERO {
+            format!("[${}]", state.total_cost).blue()
+        } else {
+            Span::default()
+        };
 
         statusbar = statusbar.title(
             Line::from(vec![
@@ -68,6 +75,7 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
                 state.total_tokens.to_string().blue(),
                 context_perc_stylized,
                 ")".yellow(),
+                cost,
             ])
             .right_aligned(),
         );

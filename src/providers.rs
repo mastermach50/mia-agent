@@ -163,6 +163,12 @@ pub struct Message {
     /// Might be present on assistant messages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
+    
+    /// The cost of generating the message.
+    /// 
+    /// Might be present on assistant messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<Decimal>,
 
     /// The time at which the message was sent in case of user and harness messages.
     ///
@@ -188,7 +194,8 @@ impl Message {
         }
     }
 
-    /// Create a new generic message
+    /// Create a new basic message.
+    /// Basic messges only have role, content and time.
     pub fn new_basic_message(role: Role, content: impl Into<String>) -> Self {
         Message {
             role,
@@ -198,6 +205,7 @@ impl Message {
             tool_calls: None,
             tool_call_id: None,
             usage: None,
+            cost: None,
             time: Some(MessageTime::Instant(Local::now())),
         }
     }
@@ -231,6 +239,7 @@ impl Message {
             tool_calls: None,
             tool_call_id: Some(tool_call_id.into()),
             usage: None,
+            cost: None,
             time: Some(time),
         }
     }
