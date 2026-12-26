@@ -65,10 +65,10 @@ async fn main() -> Result<()> {
                     .collect::<Vec<String>>()
                     .join("\n");
 
-                println!("User Memory\n---");
+                println!("{}\n---", "User Memory".blue().bold());
                 println!("{user_memory}");
                 println!();
-                println!("System Memory\n---");
+                println!("{}\n---", "System Memory".blue().bold());
                 println!("{system_memory}");
             }
             cli::MemorySubCommands::Clear => {

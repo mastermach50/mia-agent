@@ -1,9 +1,13 @@
-use std::{sync::Arc, time::Duration};
+use std::{fs, io::ErrorKind, path::PathBuf, sync::Arc, time::Duration};
 
-use anyhow::Result;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use anyhow::{Context, Result};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
-    Frame, layout::{Constraint, Direction, Layout}, style::{Style, Styled, Stylize}, text::{Line, Span}, widgets::{Block, Borders, List, ListItem, ListState},
+    DefaultTerminal, Frame,
+    layout::{Constraint, Layout, Rect},
+    style::{Style, Styled, Stylize},
+    text::{Line, Span},
+    widgets::{Block, Borders, List, ListItem, ListState},
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use toml_edit::value;
@@ -14,25 +18,14 @@ use crate::{
 };
 
 pub async fn model_picker() -> Result<()> {
-    let mut state = ModelPickerState::new();
+    let mut state = ModelPickerState::new()?;
+    anyhow::ensure!(!state.providers.is_empty(), "No providers registered");
 
+    // Restore the terminal before propagating any error from the loop
     let mut terminal = ratatui::init();
-
-    while !state.quit {
-        if state.redraw {
-            terminal.clear()?;
-            state.redraw = false;
-        }
-
-        // This order is important because the list_state index clamping happens
-        // inside the draw function and it needs to come before update
-        terminal.draw(|f| state.draw_frame(f))?;
-        state.update()?;
-        state.handle_input()?;
-        state.handle_events().await?;
-    }
-
+    let result = state.run(&mut terminal);
     ratatui::restore();
+    result?;
 
     if state.completed_selection {
         println!("Selected Model");
@@ -47,21 +40,102 @@ pub async fn model_picker() -> Result<()> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+enum Column {
+    Providers,
+    Models,
+}
+
 enum FetchStatus {
     NotFetched,
     Fetching,
     Fetched,
-    Failed,
+    Failed(String),
 }
 
-#[derive(Clone)]
+/// Favourite models, stored one `provider_id/model_id` per line
+struct Favourites {
+    path: PathBuf,
+    entries: Vec<String>,
+}
+
+impl Favourites {
+    fn load(path: PathBuf) -> Result<Self> {
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                return Err(e).with_context(|| format!("Failed to read {}", path.display()));
+            }
+        };
+        let entries = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(String::from)
+            .collect();
+        Ok(Self { path, entries })
+    }
+
+    fn contains(&self, provider_id: &str, model_id: &str) -> bool {
+        self.entries.iter().any(|entry| {
+            entry.split_once('/') == Some((provider_id, model_id))
+        })
+    }
+
+    fn toggle(&mut self, provider_id: &str, model_id: &str) -> Result<()> {
+        let entry = format!("{provider_id}/{model_id}");
+        if self.entries.contains(&entry) {
+            self.entries.retain(|e| *e != entry);
+        } else {
+            self.entries.push(entry);
+        }
+
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let text: String = self.entries.iter().map(|e| format!("{e}\n")).collect();
+        fs::write(&self.path, text)
+            .with_context(|| format!("Failed to write {}", self.path.display()))
+    }
+}
+
 struct ProviderDataItem {
     provider: Arc<dyn Provider>,
     name: String,
     available: Result<(), String>,
     models: Vec<Model>,
-    models_fetched: FetchStatus,
+    status: FetchStatus,
     model_list_state: ListState,
+}
+
+impl ProviderDataItem {
+    fn is_favourite(&self, model: &Model, favourites: &Favourites) -> bool {
+        favourites.contains(&self.provider.id().to_string(), &model.id.to_string())
+    }
+
+    /// Indices into `models` that match every word of the filter, favourites first
+    fn matching(&self, filter: &str, favourites: &Favourites) -> Vec<usize> {
+        let filter = filter.to_lowercase();
+        let mut matches: Vec<usize> = self
+            .models
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                let haystack = format!("{} {}", m.name, m.id).to_lowercase();
+                filter.split_whitespace().all(|word| haystack.contains(word))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        // Stable sort, so the provider's order is kept within both groups
+        matches.sort_by_key(|&i| !self.is_favourite(&self.models[i], favourites));
+        matches
+    }
+
+    fn can_browse(&self) -> bool {
+        self.available.is_ok()
+            && matches!(self.status, FetchStatus::Fetched)
+            && !self.models.is_empty()
+    }
 }
 
 enum ModelPickerEvent {
@@ -74,8 +148,14 @@ struct ModelPickerState {
     tx: UnboundedSender<ModelPickerEvent>,
     rx: UnboundedReceiver<ModelPickerEvent>,
 
-    selected_col: u32,
+    column: Column,
     provider_list_state: ListState,
+    filter: String,
+    page_size: usize,
+    favourites: Favourites,
+
+    current_provider: String,
+    current_model: String,
 
     redraw: bool,
     quit: bool,
@@ -83,41 +163,76 @@ struct ModelPickerState {
 }
 
 impl ModelPickerState {
-    fn new() -> Self {
-        let mut providers = Vec::new();
-        ProviderRegistry::all().into_iter().for_each(|p| {
-            providers.push(ProviderDataItem {
+    fn new() -> Result<Self> {
+        let providers: Vec<ProviderDataItem> = ProviderRegistry::all()
+            .into_iter()
+            .map(|p| ProviderDataItem {
                 provider: p.to_owned(),
                 name: p.name().to_string(),
                 available: p.is_available(),
                 models: Vec::new(),
-                models_fetched: FetchStatus::NotFetched,
+                status: FetchStatus::NotFetched,
                 model_list_state: ListState::default(),
-            });
-        });
+            })
+            .collect();
         let (tx, rx) = mpsc::unbounded_channel();
+        let favourites = Favourites::load(AppConfig::tree().favourite_models_file.clone())?;
 
-        Self {
+        let current_provider = AppConfig::config().model.provider.to_string();
+        let current_model = AppConfig::config().model.name.to_string();
+
+        // Start on the configured provider
+        let start = providers
+            .iter()
+            .position(|p| p.provider.id().to_string() == current_provider)
+            .unwrap_or(0);
+
+        Ok(Self {
             providers,
 
             tx,
             rx,
 
-            selected_col: 0,
-            provider_list_state: ListState::default().with_selected(Some(0)),
+            column: Column::Providers,
+            provider_list_state: ListState::default().with_selected(Some(start)),
+            filter: String::new(),
+            page_size: 10,
+            favourites,
+
+            current_provider,
+            current_model,
 
             redraw: false,
             quit: false,
             completed_selection: false,
-        }
+        })
     }
 
-    fn update(&mut self) -> Result<()> {
-        let selected_provider_idx = self.provider_list_state.selected().unwrap_or_default();
-        let provider_data = &mut self.providers[selected_provider_idx];
+    fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
+        while !self.quit {
+            if self.redraw {
+                terminal.clear()?;
+                self.redraw = false;
+            }
 
-        if provider_data.models_fetched == FetchStatus::NotFetched {
-            let provider = provider_data.provider.clone();
+            self.handle_events();
+            self.fetch_if_needed();
+            terminal.draw(|f| self.draw_frame(f))?;
+            self.handle_input()?;
+        }
+        Ok(())
+    }
+
+    fn provider_index(&self) -> usize {
+        self.provider_list_state.selected().unwrap_or_default()
+    }
+
+    fn fetch_if_needed(&mut self) {
+        let idx = self.provider_index();
+        let item = &mut self.providers[idx];
+
+        if item.available.is_ok() && matches!(item.status, FetchStatus::NotFetched) {
+            let provider = item.provider.clone();
             let tx = self.tx.clone();
             tokio::spawn(async move {
                 let _ = tx.send(ModelPickerEvent::FetchedModels(
@@ -125,109 +240,287 @@ impl ModelPickerState {
                     provider.models().await,
                 ));
             });
-            provider_data.models_fetched = FetchStatus::Fetching;
+            item.status = FetchStatus::Fetching;
         }
+    }
 
-        Ok(())
+    fn handle_events(&mut self) {
+        while let Ok(ModelPickerEvent::FetchedModels(provider_id, result)) = self.rx.try_recv() {
+            let Some(idx) = self
+                .providers
+                .iter()
+                .position(|p| p.provider.id().to_string() == provider_id)
+            else {
+                continue;
+            };
+            let is_shown = idx == self.provider_index();
+            let filter = if is_shown { self.filter.as_str() } else { "" };
+            let item = &mut self.providers[idx];
+
+            match result {
+                Ok(models) => {
+                    item.models = models;
+                    item.status = FetchStatus::Fetched;
+
+                    // Start on the configured model if it is in this list
+                    let current = (provider_id == self.current_provider)
+                        .then(|| {
+                            item.matching(filter, &self.favourites).iter().position(|&i| {
+                                item.models[i].id.to_string() == self.current_model
+                            })
+                        })
+                        .flatten();
+                    item.model_list_state =
+                        ListState::default().with_selected(Some(current.unwrap_or(0)));
+                }
+                Err(e) => {
+                    item.models = Vec::new();
+                    item.status = FetchStatus::Failed(format!("{e:#}"));
+                }
+            }
+        }
     }
 
     fn draw_frame(&mut self, frame: &mut Frame) {
-        let chunks = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([
-                Constraint::Percentage(30),
-                Constraint::Percentage(70),
-            ])
-            .split(frame.area());
+        let [body, filter_area, help_area] = Layout::vertical([
+            Constraint::Min(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .areas(frame.area());
+        let [providers_area, models_area] =
+            Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)])
+                .areas(body);
 
-        let providers_area = chunks[0];
-        let models_area = chunks[1];
+        // One row is taken by the list title
+        self.page_size = models_area.height.saturating_sub(1).max(1) as usize;
 
-        let selected_col_highlight_style = Style::default().blue().reversed();
-        let unselected_col_highlight_style = Style::default().reversed();
+        self.draw_providers(frame, providers_area);
+        self.draw_models(frame, models_area);
 
-        // Providers
-        let providers_list = self
+        let filter = if self.filter.is_empty() {
+            Line::from("Type to filter models".dim().italic())
+        } else {
+            Line::from(vec!["Filter: ".bold().blue(), self.filter.as_str().into()])
+        };
+        frame.render_widget(filter, filter_area);
+        frame.render_widget(
+            Line::from(
+                "↑↓ move  ←→/Tab column  PgUp/PgDn/Home/End jump  Enter select  Alt+F fav  ^R reload  Esc clear/quit"
+                    .dim(),
+            ),
+            help_area,
+        );
+    }
+
+    fn highlight_style(&self, column: Column) -> Style {
+        if self.column == column {
+            Style::default().blue().reversed()
+        } else {
+            Style::default().reversed()
+        }
+    }
+
+    fn draw_providers(&mut self, frame: &mut Frame, area: Rect) {
+        let highlight = self.highlight_style(Column::Providers);
+        let items: Vec<ListItem> = self
             .providers
             .iter()
-            .map(|provider_data| {
-                if provider_data.available.is_ok() {
-                    ListItem::new(provider_data.name.as_str())
+            .map(|p| {
+                let marker = if p.provider.id().to_string() == self.current_provider {
+                    "● "
                 } else {
-                    ListItem::new(provider_data.name.as_str().italic().gray())
-                }
+                    "  "
+                };
+                let name = if p.available.is_ok() {
+                    Span::from(p.name.as_str())
+                } else {
+                    p.name.as_str().italic().gray()
+                };
+                ListItem::new(Line::from(vec![marker.green(), name]))
             })
-            .collect::<Vec<ListItem>>();
-        let widget = List::new(providers_list)
+            .collect();
+
+        let widget = List::new(items)
             .block(
                 Block::new()
                     .title("Providers".bold().blue())
                     .borders(Borders::RIGHT),
             )
-            .highlight_style(if self.selected_col == 0 {
-                selected_col_highlight_style
-            } else {
-                unselected_col_highlight_style
-            });
+            .highlight_style(highlight);
 
-        frame.render_stateful_widget(widget, providers_area, &mut self.provider_list_state);
+        frame.render_stateful_widget(widget, area, &mut self.provider_list_state);
+    }
 
-        // Models
-        let mut selected_provider =
-            self.providers[self.provider_list_state.selected().unwrap_or_default()].clone();
-        let models_list: Vec<ListItem> = if selected_provider.available.is_ok() {
-            match selected_provider.models_fetched {
-                FetchStatus::Fetched if !selected_provider.models.is_empty() => selected_provider
-                    .models
-                    .iter()
-                    .map(|m| get_model_list_item(m, models_area.width))
-                    .collect::<Vec<ListItem>>(),
-                FetchStatus::Fetched => {
-                    vec![ListItem::from("No models found".italic())]
-                }
-                FetchStatus::Fetching | FetchStatus::NotFetched => {
-                    vec![ListItem::from("Fetching models...".italic())]
-                }
-                FetchStatus::Failed => {
-                    vec![ListItem::from("Failed to fetch models".red())]
-                }
+    fn draw_models(&mut self, frame: &mut Frame, area: Rect) {
+        let highlight = self.highlight_style(Column::Models);
+        let idx = self.provider_index();
+        let item = &mut self.providers[idx];
+        let visible = item.matching(&self.filter, &self.favourites);
+        let is_current_provider = item.provider.id().to_string() == self.current_provider;
+
+        let mut title = vec!["Models".bold().blue()];
+        if item.can_browse() {
+            title.push(format!(" ({}/{})", visible.len(), item.models.len()).dim());
+        }
+
+        let message = |line: Line<'static>| vec![ListItem::new(line)];
+        let rows: Vec<ListItem> = match (&item.available, &item.status) {
+            (Err(e), _) => message(format!("Provider not available: {e}").red().into()),
+            (_, FetchStatus::NotFetched | FetchStatus::Fetching) => {
+                message("Fetching models...".italic().into())
             }
-        } else {
-            vec![ListItem::from(
-                format!(
-                    "Provider not available: {}",
-                    selected_provider.available.unwrap_err()
-                )
-                .red(),
-            )]
+            (_, FetchStatus::Failed(e)) => vec![
+                ListItem::new("Failed to fetch models".red()),
+                ListItem::new(e.clone().red()),
+                ListItem::new("Press Ctrl+R to retry".dim()),
+            ],
+            (_, FetchStatus::Fetched) if item.models.is_empty() => {
+                message("No models found".italic().into())
+            }
+            (_, FetchStatus::Fetched) if visible.is_empty() => {
+                message("No models match the filter".italic().into())
+            }
+            (_, FetchStatus::Fetched) => visible
+                .iter()
+                .map(|&i| {
+                    let model = &item.models[i];
+                    let current =
+                        is_current_provider && model.id.to_string() == self.current_model;
+                    // One column is taken by the right border
+                    let favourite = self
+                        .favourites
+                        .contains(&item.provider.id().to_string(), &model.id.to_string());
+                    get_model_list_item(model, area.width.saturating_sub(1), current, favourite)
+                })
+                .collect(),
         };
 
-        let widget = List::new(models_list)
+        let browsing = item.can_browse() && !visible.is_empty();
+        let widget = List::new(rows)
             .block(
                 Block::new()
-                    .title("Models".bold().blue())
+                    .title(Line::from(title))
                     .borders(Borders::RIGHT),
             )
-            .highlight_style(if self.selected_col == 1 {
-                selected_col_highlight_style
-            } else {
-                unselected_col_highlight_style
-            });
+            .highlight_style(highlight);
 
-        frame.render_stateful_widget(widget, models_area, &mut selected_provider.model_list_state);
+        if browsing {
+            // The real state, so that the scroll position persists between frames
+            frame.render_stateful_widget(widget, area, &mut item.model_list_state);
+        } else {
+            frame.render_widget(widget, area);
+        }
+    }
+
+    /// Move the selection in the focused column, clamped to the list
+    fn move_selection(&mut self, delta: isize) {
+        let step = |state: &mut ListState, len: usize| {
+            if len > 0 {
+                let now = state.selected().unwrap_or_default();
+                state.select(Some(now.saturating_add_signed(delta).min(len - 1)));
+            }
+        };
+
+        let idx = self.provider_index();
+        match self.column {
+            Column::Providers => {
+                let mut next = self.provider_list_state.clone();
+                step(&mut next, self.providers.len());
+                if next.selected() != Some(idx) {
+                    // The filter belongs to the provider being left
+                    self.clear_filter();
+                    self.provider_list_state = next;
+                }
+            }
+            Column::Models => {
+                let len = self.providers[idx].matching(&self.filter, &self.favourites).len();
+                step(&mut self.providers[idx].model_list_state, len);
+            }
+        }
+    }
+
+    /// Clear the filter while keeping the highlighted model highlighted
+    fn clear_filter(&mut self) {
+        if self.filter.is_empty() {
+            return;
+        }
+        let idx = self.provider_index();
+        let item = &mut self.providers[idx];
+        let highlighted = item
+            .model_list_state
+            .selected()
+            .and_then(|row| item.matching(&self.filter, &self.favourites).get(row).copied());
+        item.model_list_state = ListState::default().with_selected(highlighted.or(Some(0)));
+        self.filter.clear();
+    }
+
+    fn edit_filter(&mut self, edit: impl FnOnce(&mut String)) {
+        let idx = self.provider_index();
+        if !self.providers[idx].can_browse() {
+            return;
+        }
+        edit(&mut self.filter);
+        self.providers[idx].model_list_state = ListState::default().with_selected(Some(0));
+        self.column = Column::Models;
+    }
+
+    fn focus_models(&mut self) {
+        if self.providers[self.provider_index()].can_browse() {
+            self.column = Column::Models;
+        }
+    }
+
+    fn reload(&mut self) {
+        let idx = self.provider_index();
+        let item = &mut self.providers[idx];
+        if !matches!(item.status, FetchStatus::Fetching) {
+            item.available = item.provider.is_available();
+            item.models = Vec::new();
+            item.status = FetchStatus::NotFetched;
+            self.column = Column::Providers;
+        }
+    }
+
+    /// Favourite or unfavourite the highlighted model, keeping it highlighted
+    fn toggle_favourite(&mut self) -> Result<()> {
+        if self.column != Column::Models {
+            return Ok(());
+        }
+        let idx = self.provider_index();
+        let item = &mut self.providers[idx];
+        let Some(model) = item
+            .model_list_state
+            .selected()
+            .and_then(|row| item.matching(&self.filter, &self.favourites).get(row).copied())
+        else {
+            return Ok(());
+        };
+
+        self.favourites.toggle(
+            &item.provider.id().to_string(),
+            &item.models[model].id.to_string(),
+        )?;
+
+        let row = item
+            .matching(&self.filter, &self.favourites)
+            .iter()
+            .position(|&i| i == model);
+        item.model_list_state.select(row);
+
+        Ok(())
     }
 
     fn submit(&mut self) -> Result<()> {
-        let selected_provider_idx = self.provider_list_state.selected().unwrap();
-        let selected_model_idx = self.providers[selected_provider_idx]
+        let item = &self.providers[self.provider_index()];
+        let model = item
             .model_list_state
             .selected()
-            .unwrap();
-
-        let item = &self.providers[selected_provider_idx];
+            .and_then(|row| item.matching(&self.filter, &self.favourites).get(row).copied())
+            .and_then(|i| item.models.get(i));
 
         if item.available.is_ok()
-            && let Some(model) = item.models.get(selected_model_idx)
+            && let Some(model) = model
         {
             AppConfig::edit_exact(|doc| {
                 doc["model"]["provider"] = value(item.provider.id());
@@ -242,106 +535,89 @@ impl ModelPickerState {
     }
 
     fn handle_input(&mut self) -> Result<()> {
-        if !event::poll(Duration::from_millis(15))? {
+        if !event::poll(Duration::from_millis(30))? {
             return Ok(());
         }
-        if let Event::Key(key_event) = event::read()?
-            && key_event.kind == KeyEventKind::Press
+        if let Event::Key(key) = event::read()?
+            && key.kind != KeyEventKind::Release
         {
-            match (key_event.modifiers, key_event.code) {
-                (KeyModifiers::NONE, KeyCode::Up) => {
-                    if self.selected_col == 0 {
-                        self.provider_list_state.select_previous();
-                    } else if self.selected_col == 1 {
-                        self.providers[self.provider_list_state.selected().unwrap()]
-                            .model_list_state
-                            .select_previous();
-                    }
-                }
-                (KeyModifiers::NONE, KeyCode::Down) => {
-                    if self.selected_col == 0 {
-                        self.provider_list_state.select_next();
-                    } else if self.selected_col == 1 {
-                        self.providers[self.provider_list_state.selected().unwrap()]
-                            .model_list_state
-                            .select_next();
-                    }
-                }
-                (KeyModifiers::NONE, KeyCode::Left) => {
-                    self.selected_col = self.selected_col.saturating_sub(1);
-                }
-                (KeyModifiers::NONE, KeyCode::Right) => {
-                    let selected_provider = &self.providers[self.provider_list_state.selected().unwrap_or_default()];
-                    if selected_provider.models_fetched == FetchStatus::Fetched {
-                        self.selected_col += 1;
-                        self.selected_col = self.selected_col.clamp(0, 2);
-                    }
-                }
-                (KeyModifiers::NONE, KeyCode::Esc) => {
-                    self.quit = true;
-                }
-                (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
-                    self.quit = true;
-                }
-                (KeyModifiers::NONE, KeyCode::Enter) if self.selected_col == 1 => {
-                    self.submit()?;
-                }
-                _ => {}
-            }
+            self.handle_key(key)?;
         }
-
         Ok(())
     }
 
-    async fn handle_events(&mut self) -> Result<()> {
-        while let Ok(event) = self.rx.try_recv() {
-            match event {
-                ModelPickerEvent::FetchedModels(provider_id, models) => {
-                    self.providers.iter_mut().for_each(|item| {
-                        if item.provider.id() == provider_id {
-                            match models.as_ref() {
-                                Ok(models) => {
-                                    item.models_fetched = FetchStatus::Fetched;
-                                    item.models = models.clone();
-                                    item.model_list_state = ListState::default().with_selected(Some(0));
-                                }
-                                _ => {
-                                    item.models_fetched = FetchStatus::Failed;
-                                    item.models = Vec::new();
-                                }
-                            }
-                        }
-                    });
-                }
-            };
+    fn handle_key(&mut self, key: KeyEvent) -> Result<()> {
+        let page = self.page_size as isize;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+
+        match key.code {
+            KeyCode::Char('c') if ctrl => self.quit = true,
+            KeyCode::Char('r') if ctrl => self.reload(),
+            KeyCode::Char('l') if ctrl => self.redraw = true,
+            KeyCode::Char('u') if ctrl => self.clear_filter(),
+            KeyCode::Char('f') if alt => self.toggle_favourite()?,
+            KeyCode::Char(c) if !ctrl && !alt => self.edit_filter(|f| f.push(c)),
+            KeyCode::Backspace if !self.filter.is_empty() => self.edit_filter(|f| {
+                f.pop();
+            }),
+            KeyCode::Up => self.move_selection(-1),
+            KeyCode::Down => self.move_selection(1),
+            KeyCode::PageUp => self.move_selection(-page),
+            KeyCode::PageDown => self.move_selection(page),
+            KeyCode::Home => self.move_selection(isize::MIN),
+            KeyCode::End => self.move_selection(isize::MAX),
+            KeyCode::Left | KeyCode::BackTab => self.column = Column::Providers,
+            KeyCode::Right | KeyCode::Tab => self.focus_models(),
+            KeyCode::Enter => match self.column {
+                Column::Providers => self.focus_models(),
+                Column::Models => self.submit()?,
+            },
+            KeyCode::Esc if !self.filter.is_empty() => self.clear_filter(),
+            KeyCode::Esc => self.quit = true,
+            _ => {}
         }
+
         Ok(())
     }
 }
 
-fn get_model_list_item(model: &Model, width: u16) -> ListItem<'_> {
-    let name = Span::from(model.name.clone());
+fn get_model_list_item(model: &Model, width: u16, current: bool, favourite: bool) -> ListItem<'_> {
+    let marker = if current { "● " } else { "  " }.green();
+    let star = if favourite { "★ " } else { "  " }.yellow();
+
     let pricing = if let Some(pricing) = &model.pricing {
-        let input_mtok_style = match pricing.input_mtok().as_f64() {
-             1.0.. => Style::default().red(),
-             0.5..1.0 => Style::default().yellow(),
-             _ => Style::default()
+        let style = |price: f64| match price {
+            1.0.. => Style::default().red(),
+            0.5..1.0 => Style::default().yellow(),
+            _ => Style::default(),
         };
-        let output_mtok_style = match pricing.output_mtok().as_f64() {
-             1.0.. => Style::default().red(),
-             0.5..1.0 => Style::default().yellow(),
-             _ => Style::default()
-        };
-        let input = format!("↑{:.3}", pricing.input_mtok().round_dp(3)).set_style(input_mtok_style);
-        let output = format!("↓{:.3}", pricing.output_mtok().round_dp(3)).set_style(output_mtok_style);
+        let input = format!("↑{:.3}", pricing.input_mtok().round_dp(3))
+            .set_style(style(pricing.input_mtok().as_f64()));
+        let output = format!("↓{:.3}", pricing.output_mtok().round_dp(3))
+            .set_style(style(pricing.output_mtok().as_f64()));
         Line::from(vec![input, "/".into(), output])
     } else {
         Line::default()
     };
 
-    let gap = " ".repeat((width as usize).saturating_sub(name.width() + pricing.width() + 1));
+    // Shorten long names so that the pricing stays on screen
+    let room = (width as usize).saturating_sub(marker.width() + star.width() + pricing.width() + 1);
+    let mut name = Span::from(model.name.as_str());
+    if name.width() > room {
+        let mut short = model.name.to_string();
+        while !short.is_empty() && Span::from(short.as_str()).width() + 1 > room {
+            short.pop();
+        }
+        short.push('…');
+        name = Span::from(short);
+    }
 
-    let mut spans = vec![name, gap.into()];
+    let gap = " ".repeat(
+        (width as usize).saturating_sub(marker.width() + star.width() + name.width() + pricing.width()),
+    );
+
+    let mut spans = vec![marker, star, name, gap.into()];
     spans.extend(pricing.spans);
     ListItem::new(Line::from(spans))
 }
