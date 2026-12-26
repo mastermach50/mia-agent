@@ -15,7 +15,6 @@
 - Usage in partial messages
 - Model info store
 - Optional Local/Custom endpoint api key
-- Cost estimation
 - Re implement single prompt command
 - Make session pruning
 - Context compression

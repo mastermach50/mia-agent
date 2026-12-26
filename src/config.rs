@@ -41,10 +41,16 @@ impl Default for ModelConfig {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct BootlegConfig {
     /// Run the bootleg Google Chrome in headless mode.
     pub headless: bool,
+}
+
+impl Default for BootlegConfig {
+    fn default() -> Self {
+        Self { headless: true }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -131,7 +137,7 @@ impl AppConfig {
             system_memory_file,
             bootleg_profile_dir,
             tui_history_file,
-            favourite_models_file
+            favourite_models_file,
         };
 
         for (k, v) in tree.iter() {
