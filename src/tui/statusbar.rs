@@ -9,6 +9,7 @@ use rust_decimal::Decimal;
 
 use crate::{
     config::AppConfig,
+    system_prompt,
     tui::{
         AppState,
         colors::{BLUE, GREEN, RED, YELLOW},
@@ -48,7 +49,8 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
 
     if state.completion_tokens > 0 && state.prompt_tokens > 0 {
         let context_perc_stylized = if state.model.context != 0 {
-            let context_percent: f32 = state.total_tokens as f32 / state.model.context as f32 * 100.0;
+            let context_percent: f32 =
+                state.total_tokens as f32 / state.model.context as f32 * 100.0;
             let context_perc_str = format!("[{:.3}%]", context_percent);
 
             if context_percent < 75.0 {
@@ -104,8 +106,16 @@ pub fn create_bottom_statusbar(state: &AppState) -> Block<'static> {
     let cwd = std::env::current_dir()
         .unwrap()
         .to_string_lossy()
-        .to_string();
-    statusbar = statusbar.title(vec![mode, " ".into(), Span::from(cwd).fg(GREEN)]);
+        .to_string()
+        .fg(GREEN);
+
+    let agents_md = if system_prompt::has_agents_file() {
+        "[AGENTS.md]".fg(RED)
+    } else {
+        Span::default()
+    };
+
+    statusbar = statusbar.title(vec![mode, " ".into(), cwd, " ".into(), agents_md]);
 
     let provider = AppConfig::config().model.provider;
     let model = AppConfig::config().model.name;

@@ -145,3 +145,9 @@ pub fn tui_system_prompt(help_msg: Option<&str>) -> Result<String> {
     }
     Ok(system_prompt)
 }
+
+
+/// Check if the current folder contains an AGENTS.md file
+pub fn has_agents_file() -> bool {
+    fs::exists("AGENTS.md").unwrap_or_default()
+}
