@@ -22,6 +22,7 @@ pub struct AppConfig {
     pub agent: AgentConfig,
     pub tui: TuiConfig,
     pub bootleg: BootlegConfig,
+    pub tools: ToolsConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -85,6 +86,12 @@ impl Default for TuiConfig {
             streaming: true,
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ToolsConfig {
+    pub command_whitelist: Vec<String>,
+    pub command_blacklist: Vec<String>,
 }
 
 #[derive(Clone, Debug, Iterable)]

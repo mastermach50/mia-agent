@@ -40,6 +40,12 @@ pub fn create_top_statusbar(state: &AppState) -> Block<'static> {
         statusbar = statusbar.title(Line::from("[yolo]".fg(RED)).left_aligned());
     }
 
+    let queued = state.agent_handle.queued_prompt_count();
+    if queued > 0 {
+        statusbar =
+            statusbar.title(Line::from(format!("[{queued} queued]").fg(BLUE)).left_aligned());
+    }
+
     if let Some(start_time) = state.agent_turn_start_time {
         let elapsed_secs = start_time.elapsed().as_secs();
         let readable = humantime::format_duration(Duration::from_secs(elapsed_secs));

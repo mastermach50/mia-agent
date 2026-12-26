@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -19,11 +20,16 @@ use crate::providers::{
 
 /// A handle to the agent's thread.
 ///
-/// Can be used to cancel execution.
+/// Can be used to cancel execution and to queue prompts into the running turn.
 #[derive(Debug, Clone)]
 pub struct AgentHandle {
     pub tx: UnboundedSender<AgentEvent>,
     pub cancel: CancellationToken,
+    /// Prompts queued while a turn is running.
+    ///
+    /// These are drained by `run_agent` and injected into the running turn's
+    /// history as user messages instead of starting a new turn.
+    queued_prompts: Arc<Mutex<VecDeque<String>>>,
 }
 
 pub struct PermissionRequest {
@@ -40,6 +46,7 @@ pub enum AgentEvent {
     ToolOutput(Message),
     PartialToolOutput(String),
     HarnessMessage(String),
+    UserMessage(Message),
     TitleUpdate(String),
     PermissionRequest(PermissionRequest),
     TurnFinished(Message, History),
@@ -56,7 +63,48 @@ impl AgentHandle {
 
         trace!("Agent handle created");
 
-        (AgentHandle { tx, cancel }, rx)
+        (
+            AgentHandle {
+                tx,
+                cancel,
+                queued_prompts: Arc::new(Mutex::new(VecDeque::new())),
+            },
+            rx,
+        )
+    }
+
+    /// Queue a prompt to be injected into the currently running turn.
+    ///
+    /// The queued prompt does not start a new turn. `run_agent` drains the
+    /// queue at the next safe point and appends the prompt to the running
+    /// turn's history as a user message.
+    pub fn queue_prompt(&self, prompt: impl Into<String>) {
+        self.queued_prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(prompt.into());
+
+        trace!("Prompt queued");
+    }
+
+    /// Drain all queued prompts in FIFO order.
+    pub fn drain_queued_prompts(&self) -> Vec<String> {
+        let mut queue = self.queued_prompts.lock().unwrap_or_else(|e| e.into_inner());
+        queue.drain(..).collect()
+    }
+
+    /// Discard all queued prompts.
+    pub fn clear_queued_prompts(&self) {
+        let mut queue = self.queued_prompts.lock().unwrap_or_else(|e| e.into_inner());
+        queue.clear();
+    }
+
+    /// Number of prompts currently waiting to be injected.
+    pub fn queued_prompt_count(&self) -> usize {
+        self.queued_prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 
     fn assistant_msg(&self, msg: &Message) {
@@ -127,6 +175,12 @@ impl AgentHandle {
         trace!("Tool output sent");
     }
 
+    fn user_msg(&self, msg: &Message) {
+        self.tx.send(AgentEvent::UserMessage(msg.clone())).unwrap();
+
+        trace!("Queued user message injected");
+    }
+
     fn turn_finished(&self, msg: &Message, history: History) {
         self.tx
             .send(AgentEvent::TurnFinished(msg.clone(), history))
@@ -137,6 +191,24 @@ impl AgentHandle {
 }
 
 const MAX_TRIES: u32 = 10;
+
+/// Append every queued prompt to the history as a user message and notify the UI.
+///
+/// Returns `true` if at least one prompt was injected.
+fn inject_queued_prompts(handle: &AgentHandle, history: &mut History) -> bool {
+    let queued = handle.drain_queued_prompts();
+    if queued.is_empty() {
+        return false;
+    }
+
+    for prompt in queued {
+        let msg = Message::new_user_message(prompt);
+        handle.user_msg(&msg);
+        history.add_message(msg);
+    }
+
+    true
+}
 
 /// Takes in a message history that includes the next prompt from the user and returns
 /// a new history that includes the assistant's response and any tools calls processed.
@@ -190,6 +262,9 @@ pub async fn run_agent(
         // Completion calling happens within a retry loop
         let mut assistant_msg_mut: Option<Message> = None;
         'retry_loop: for tries in 1..=MAX_TRIES {
+            // Inject any prompts queued by the UI while this turn is running
+            inject_queued_prompts(&handle, &mut history);
+
             handle.assistant_status_update(Status::Waiting);
             match ProviderRegistry::current()
                 .completion(
@@ -328,10 +403,19 @@ pub async fn run_agent(
                 handle.tool_response_msg(&tc_response);
                 history.add_message(tc_response);
             }
-            continue;
+            continue 'agent_iteration;
         }
 
-        // If the assistant did not request any more tool calls then clear the status and break the loop
+        // If the assistant did not request any more tool calls the turn is about
+        // to end. If a prompt was queued in the meantime, inject it into this
+        // turn and keep going instead of ending the turn.
+        if iterations < AppConfig::config().agent.max_iterations
+            && inject_queued_prompts(&handle, &mut history)
+        {
+            continue 'agent_iteration;
+        }
+
+        // Clear the status and break the loop
         handle.assistant_status_update(Status::Empty);
         break;
     }

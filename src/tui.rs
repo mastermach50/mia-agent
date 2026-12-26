@@ -41,7 +41,7 @@ mod tui_history;
 mod colors;
 
 const PLACEHOLDER: &str = "Type something...";
-const PLACEHOLDER_BUSY: &str = "Executing... Press Ctrl+C to cancel";
+const PLACEHOLDER_BUSY: &str = "Executing... Enter queues prompt, Ctrl+C cancels";
 
 pub enum StartType {
     New,
@@ -347,15 +347,33 @@ impl AppState {
             return Ok(());
         }
 
+        // Record the prompt in the TUI history and clear the input
+        self.tui_history.add(&content)?;
+        self.input.clear();
+        self.input.set_style(Style::default());
+
+        // If a turn is running, queue the prompt so the agent loop injects
+        // it into the running turn instead of starting a new one
+        if self.agent_turn_start_time.is_some() {
+            self.agent_handle.queue_prompt(content);
+            self.auto_scroll = true;
+            let count = self.agent_handle.queued_prompt_count();
+            self.send_harness_message(&format!(
+                "Prompt queued ({count} queued, will be injected into the current turn)"
+            ))?;
+            return Ok(());
+        }
+
+        self.start_turn(content)
+    }
+
+    /// Start a new turn with the given prompt content.
+    fn start_turn(&mut self, content: String) -> Result<()> {
         // Cancel the current turn and detach from it
         self.cancel_turn()?;
         let (agent_handle, agent_event_rx) = AgentHandle::new();
         self.agent_handle = agent_handle;
         self.agent_event_rx = agent_event_rx;
-
-        // Record the prompt in the TUI history and clear the input
-        self.tui_history.add(&content)?;
-        self.input.clear();
 
         // Add the message to history and also render it
         let message = Message::new_user_message(content);
@@ -707,6 +725,8 @@ impl AppState {
 
     fn cancel_turn(&mut self) -> Result<()> {
         self.agent_handle.cancel.cancel();
+        // Drop anything that was queued for the cancelled turn
+        self.agent_handle.clear_queued_prompts();
         self.reset_temporary_buffers();
         self.input.set_placeholder_text(PLACEHOLDER);
         self.redraw = true;
@@ -849,6 +869,13 @@ impl AppState {
                 AgentEvent::HarnessMessage(content) => {
                     self.send_harness_message(&content)?;
                 }
+                AgentEvent::UserMessage(msg) => {
+                    // A queued prompt was injected into the running turn
+                    self.session.history.add_message(msg.clone());
+                    self.session.save()?;
+                    self.rendered_messages.push(self.render_message(&msg));
+                    self.auto_scroll = true;
+                }
                 AgentEvent::TitleUpdate(title) => {
                     execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;
                     self.session.title = Some(title);
@@ -877,6 +904,14 @@ impl AppState {
                     self.status.clear();
                     self.session.history = history;
                     self.session.save()?;
+
+                    // A prompt may have been queued in the window between the
+                    // agent ending the turn and this event being processed.
+                    // Don't drop it, start a new turn with it.
+                    let leftover = self.agent_handle.drain_queued_prompts();
+                    if !leftover.is_empty() {
+                        self.start_turn(leftover.join("\n\n"))?;
+                    }
                 }
             }
         }
