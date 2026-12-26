@@ -103,12 +103,12 @@ impl Provider for LlamaCpp {
                 max_output_tokens: 0,
                 reasoning_levels: vec![
                     "default".to_string(),
-                    "minimal".to_string(),
-                    "low".to_string(),
-                    "medium".to_string(),
-                    "high".to_string(),
-                    "xhigh".to_string(),
                     "max".to_string(),
+                    "xhigh".to_string(),
+                    "high".to_string(),
+                    "medium".to_string(),
+                    "low".to_string(),
+                    "minimal".to_string(),
                 ],
                 vision_capable: entry["architecture"]["input_modalities"]
                     .as_array()
