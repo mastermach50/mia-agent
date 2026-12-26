@@ -43,6 +43,7 @@ pub async fn model_picker() -> Result<()> {
 enum Column {
     Providers,
     Models,
+    Reasoning,
 }
 
 enum FetchStatus {
@@ -150,6 +151,7 @@ struct ModelPickerState {
 
     column: Column,
     provider_list_state: ListState,
+    reasoning_list_state: ListState,
     filter: String,
     page_size: usize,
     favourites: Favourites,
@@ -195,6 +197,7 @@ impl ModelPickerState {
 
             column: Column::Providers,
             provider_list_state: ListState::default().with_selected(Some(start)),
+            reasoning_list_state: ListState::default(),
             filter: String::new(),
             page_size: 10,
             favourites,
@@ -288,15 +291,27 @@ impl ModelPickerState {
             Constraint::Length(1),
         ])
         .areas(frame.area());
-        let [providers_area, models_area] =
-            Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)])
-                .areas(body);
+        // The reasoning column only appears once a model has been picked
+        let (providers_width, reasoning_width) = if self.column == Column::Reasoning {
+            (20, 20)
+        } else {
+            (30, 0)
+        };
+        let [providers_area, models_area, reasoning_area] = Layout::horizontal([
+            Constraint::Percentage(providers_width),
+            Constraint::Min(0),
+            Constraint::Percentage(reasoning_width),
+        ])
+        .areas(body);
 
         // One row is taken by the list title
         self.page_size = models_area.height.saturating_sub(1).max(1) as usize;
 
         self.draw_providers(frame, providers_area);
         self.draw_models(frame, models_area);
+        if self.column == Column::Reasoning {
+            self.draw_reasoning(frame, reasoning_area);
+        }
 
         let filter = if self.filter.is_empty() {
             Line::from("Type to filter models".dim().italic())
@@ -306,7 +321,7 @@ impl ModelPickerState {
         frame.render_widget(filter, filter_area);
         frame.render_widget(
             Line::from(
-                "↑↓ move  ←→/Tab column  PgUp/PgDn/Home/End jump  Enter select  Alt+F fav  ^R reload  Esc clear/quit"
+                "↑↓ move  ←→/Tab column  PgUp/PgDn/Home/End  Enter select  Alt+F fav  ^R reload  Esc back"
                     .dim(),
             ),
             help_area,
@@ -413,6 +428,55 @@ impl ModelPickerState {
         }
     }
 
+    /// The model highlighted in the shown provider's list
+    fn highlighted_model(&self) -> Option<&Model> {
+        let item = &self.providers[self.provider_index()];
+        if !item.can_browse() {
+            return None;
+        }
+        let row = item.model_list_state.selected()?;
+        let index = *item.matching(&self.filter, &self.favourites).get(row)?;
+        item.models.get(index)
+    }
+
+    fn reasoning_levels(&self) -> &[String] {
+        self.highlighted_model()
+            .map_or(&[], |model| model.reasoning_levels.as_slice())
+    }
+
+    fn draw_reasoning(&mut self, frame: &mut Frame, area: Rect) {
+        let highlight = self.highlight_style(Column::Reasoning);
+        let current = AppConfig::config().model.reasoning.to_string();
+        let items: Vec<ListItem> = self
+            .reasoning_levels()
+            .iter()
+            .map(|level| {
+                let marker = if *level == current { "● " } else { "  " };
+                ListItem::new(Line::from(vec![marker.green(), level.clone().into()]))
+            })
+            .collect();
+
+        let widget = List::new(items)
+            .block(Block::new().title("Reasoning".bold().blue()))
+            .highlight_style(highlight);
+
+        frame.render_stateful_widget(widget, area, &mut self.reasoning_list_state);
+    }
+
+    /// Ask for a reasoning level, returning false if the model has none to offer
+    fn focus_reasoning(&mut self) -> bool {
+        let levels = self.reasoning_levels();
+        if levels.is_empty() {
+            return false;
+        }
+        // Start on the configured level if this model supports it
+        let current = AppConfig::config().model.reasoning.to_string();
+        let start = levels.iter().position(|level| *level == current);
+        self.reasoning_list_state = ListState::default().with_selected(Some(start.unwrap_or(0)));
+        self.column = Column::Reasoning;
+        true
+    }
+
     /// Move the selection in the focused column, clamped to the list
     fn move_selection(&mut self, delta: isize) {
         let step = |state: &mut ListState, len: usize| {
@@ -436,6 +500,10 @@ impl ModelPickerState {
             Column::Models => {
                 let len = self.providers[idx].matching(&self.filter, &self.favourites).len();
                 step(&mut self.providers[idx].model_list_state, len);
+            }
+            Column::Reasoning => {
+                let len = self.reasoning_levels().len();
+                step(&mut self.reasoning_list_state, len);
             }
         }
     }
@@ -513,18 +581,23 @@ impl ModelPickerState {
 
     fn submit(&mut self) -> Result<()> {
         let item = &self.providers[self.provider_index()];
-        let model = item
-            .model_list_state
+        let Some(model) = self.highlighted_model() else {
+            return Ok(());
+        };
+        // None for a model without reasoning levels, which leaves the setting untouched
+        let level = self
+            .reasoning_list_state
             .selected()
-            .and_then(|row| item.matching(&self.filter, &self.favourites).get(row).copied())
-            .and_then(|i| item.models.get(i));
+            .filter(|_| self.column == Column::Reasoning)
+            .and_then(|row| model.reasoning_levels.get(row));
 
-        if item.available.is_ok()
-            && let Some(model) = model
-        {
+        if item.available.is_ok() {
             AppConfig::edit_exact(|doc| {
                 doc["model"]["provider"] = value(item.provider.id());
                 doc["model"]["name"] = value(&model.id);
+                if let Some(level) = level {
+                    doc["model"]["reasoning"] = value(level.as_str());
+                }
             })?;
 
             self.quit = true;
@@ -557,8 +630,8 @@ impl ModelPickerState {
             KeyCode::Char('l') if ctrl => self.redraw = true,
             KeyCode::Char('u') if ctrl => self.clear_filter(),
             KeyCode::Char('f') if alt => self.toggle_favourite()?,
-            KeyCode::Char(c) if !ctrl && !alt => self.edit_filter(|f| f.push(c)),
-            KeyCode::Backspace if !self.filter.is_empty() => self.edit_filter(|f| {
+            KeyCode::Char(c) if !ctrl && !alt && self.column != Column::Reasoning => self.edit_filter(|f| f.push(c)),
+            KeyCode::Backspace if !self.filter.is_empty() && self.column != Column::Reasoning => self.edit_filter(|f| {
                 f.pop();
             }),
             KeyCode::Up => self.move_selection(-1),
@@ -567,12 +640,29 @@ impl ModelPickerState {
             KeyCode::PageDown => self.move_selection(page),
             KeyCode::Home => self.move_selection(isize::MIN),
             KeyCode::End => self.move_selection(isize::MAX),
-            KeyCode::Left | KeyCode::BackTab => self.column = Column::Providers,
-            KeyCode::Right | KeyCode::Tab => self.focus_models(),
+            KeyCode::Left | KeyCode::BackTab => {
+                self.column = match self.column {
+                    Column::Reasoning => Column::Models,
+                    _ => Column::Providers,
+                };
+            }
+            KeyCode::Right | KeyCode::Tab => match self.column {
+                Column::Providers => self.focus_models(),
+                Column::Models => {
+                    self.focus_reasoning();
+                }
+                Column::Reasoning => {}
+            },
             KeyCode::Enter => match self.column {
                 Column::Providers => self.focus_models(),
-                Column::Models => self.submit()?,
+                Column::Models => {
+                    if !self.focus_reasoning() {
+                        self.submit()?;
+                    }
+                }
+                Column::Reasoning => self.submit()?,
             },
+            KeyCode::Esc if self.column == Column::Reasoning => self.column = Column::Models,
             KeyCode::Esc if !self.filter.is_empty() => self.clear_filter(),
             KeyCode::Esc => self.quit = true,
             _ => {}

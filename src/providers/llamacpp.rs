@@ -101,6 +101,15 @@ impl Provider for LlamaCpp {
                     .or_else(|| entry["meta"]["n_ctx_train"].as_u64())
                     .unwrap_or_default(),
                 max_output_tokens: 0,
+                reasoning_levels: vec![
+                    "default".to_string(),
+                    "minimal".to_string(),
+                    "low".to_string(),
+                    "medium".to_string(),
+                    "high".to_string(),
+                    "xhigh".to_string(),
+                    "max".to_string(),
+                ],
                 vision_capable: entry["architecture"]["input_modalities"]
                     .as_array()
                     .is_some_and(|inputs| inputs.contains(&json!("image"))),

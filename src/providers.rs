@@ -31,6 +31,7 @@ pub struct Model {
     pub context: u64,
     #[allow(unused)]
     pub max_output_tokens: u64,
+    pub reasoning_levels: Vec<String>,
     pub vision_capable: bool,
     pub pricing: Option<ModelPricing>,
 }

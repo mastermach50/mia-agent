@@ -70,9 +70,7 @@ impl Provider for BootlegClaude {
     }
 
     fn is_available(&self) -> Result<(), String> {
-        chrome_binary()
-            .map(|_| ())
-            .map_err(|err| err.to_string())
+        chrome_binary().map(|_| ()).map_err(|err| err.to_string())
     }
 
     async fn models(&self) -> Result<Vec<Model>> {
@@ -166,11 +164,7 @@ impl Provider for BootlegClaude {
 
         // Always clean up the throwaway new chat tab.
         let _ = cdp
-            .call(
-                "Target.closeTarget",
-                json!({ "targetId": target_id }),
-                None,
-            )
+            .call("Target.closeTarget", json!({ "targetId": target_id }), None)
             .await;
 
         let Some(mut message) = result? else {
@@ -194,7 +188,9 @@ pub fn bootleg_login() -> Result<()> {
         "Opened headed Google Chrome with the bootleg profile: {}",
         profile.display()
     );
-    println!("Log in to Claude at https://claude.ai/login, then close the browser (or leave it running).");
+    println!(
+        "Log in to Claude at https://claude.ai/login, then close the browser (or leave it running)."
+    );
     println!("The bootleg_claude provider reuses this profile and its session cookies.");
     Ok(())
 }
@@ -209,6 +205,13 @@ fn hardcoded_models() -> Vec<Model> {
             name: name.to_string(),
             context: BOOTLEG_CONTEXT_LENGTH,
             max_output_tokens,
+            reasoning_levels: vec![
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string(),
+                "extra".to_string(),
+                "max".to_string(),
+            ],
             vision_capable: true,
             pricing: None,
         }
@@ -228,7 +231,9 @@ fn chrome_binary() -> Result<PathBuf> {
             return Ok(path);
         }
     }
-    bail!("google-chrome binary not found in PATH (the bootleg provider requires headed google-chrome)")
+    bail!(
+        "google-chrome binary not found in PATH (the bootleg provider requires headed google-chrome)"
+    )
 }
 
 /// Returns the numeric version of the Chrome binary (e.g. `159.0.8154.58`).
@@ -571,7 +576,12 @@ impl CdpClient {
         })
     }
 
-    async fn call(&mut self, method: &str, params: Value, session_id: Option<&str>) -> Result<Value> {
+    async fn call(
+        &mut self,
+        method: &str,
+        params: Value,
+        session_id: Option<&str>,
+    ) -> Result<Value> {
         let id = self.next_id;
         self.next_id += 1;
 
@@ -1049,11 +1059,7 @@ fn web_model_label(id: &str) -> Option<&'static str> {
 
 /// Selects the model in the Claude web UI model picker. Best-effort: if the UI
 /// cannot be driven, logs a warning and lets Claude use its default model.
-async fn select_model_in_ui(
-    cdp: &mut CdpClient,
-    session: &str,
-    model: &str,
-) -> Result<()> {
+async fn select_model_in_ui(cdp: &mut CdpClient, session: &str, model: &str) -> Result<()> {
     let Some(label) = web_model_label(model) else {
         warn!("No Claude web UI mapping for bootleg model id {model}; using the web UI default");
         return Ok(());
@@ -1154,7 +1160,9 @@ async fn select_model_in_ui(
             return Ok(());
         }
     }
-    warn!("Claude model picker did not confirm selection of {label}; continuing with current model");
+    warn!(
+        "Claude model picker did not confirm selection of {label}; continuing with current model"
+    );
     Ok(())
 }
 
@@ -1184,13 +1192,9 @@ async fn drive_chat(
     // Clear any draft content and insert the full prompt.
     let cleared = evaluate(cdp, session, CLEAR_COMPOSER_JS).await?;
     trace!("Cleared Claude composer: {cleared}");
-    cdp.call(
-        "Input.insertText",
-        json!({ "text": prompt }),
-        Some(session),
-    )
-    .await
-    .context("Failed to insert prompt into Claude composer")?;
+    cdp.call("Input.insertText", json!({ "text": prompt }), Some(session))
+        .await
+        .context("Failed to insert prompt into Claude composer")?;
 
     let Some(mut probe) = probe_cancellable(cdp, session, cancel).await? else {
         return Ok(None);
@@ -1446,11 +1450,7 @@ const TOOL_CALL_CLOSE: &str = "</mia_tool_call>";
 /// provider has no real tokenizer/usage data from Claude's web UI.
 fn estimate_tokens(text: &str) -> u64 {
     let chars = text.chars().count() as u64;
-    if chars == 0 {
-        0
-    } else {
-        chars.div_ceil(4)
-    }
+    if chars == 0 { 0 } else { chars.div_ceil(4) }
 }
 
 /// Estimates prompt/completion usage for a bootleg completion.
@@ -1722,7 +1722,11 @@ fn parse_json_tolerant(block: &str) -> Option<Value> {
 }
 
 fn parse_tool_call_value(value: &Value) -> Option<ToolCall> {
-    let name = value.get("name").and_then(Value::as_str)?.trim().to_string();
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)?
+        .trim()
+        .to_string();
     if name.is_empty() {
         return None;
     }
@@ -1948,7 +1952,10 @@ mod tests {
         let usage = estimate_usage(&"p".repeat(800), &msg);
         assert_eq!(usage.prompt_tokens, 200);
         assert!(usage.completion_tokens > 0);
-        assert_eq!(usage.total_tokens, usage.prompt_tokens + usage.completion_tokens);
+        assert_eq!(
+            usage.total_tokens,
+            usage.prompt_tokens + usage.completion_tokens
+        );
     }
 
     #[test]
@@ -2037,7 +2044,10 @@ mod tests {
         assert_eq!(calls[0].function.name, "fs_edit_file");
         let args: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
         assert_eq!(args["path"], "flake.nix");
-        assert_eq!(args["edits"][0]["old_text"], "{\n  description = \"Mia Agent");
+        assert_eq!(
+            args["edits"][0]["old_text"],
+            "{\n  description = \"Mia Agent"
+        );
         assert_eq!(
             args["edits"][0]["new_text"],
             "# X\n{\n  description = \"Mia Agent"
@@ -2170,16 +2180,30 @@ mod tests {
         let info = ensure_browser().await.unwrap();
         let mut cdp = CdpClient::connect(info.port, &info.path).await.unwrap();
         let target = cdp
-            .call("Target.createTarget", json!({"url": "https://claude.ai/new"}), None)
+            .call(
+                "Target.createTarget",
+                json!({"url": "https://claude.ai/new"}),
+                None,
+            )
             .await
             .unwrap();
         let target_id = target["targetId"].as_str().unwrap().to_string();
         let attached = cdp
-            .call("Target.attachToTarget", json!({"targetId": target_id, "flatten": true}), None)
+            .call(
+                "Target.attachToTarget",
+                json!({"targetId": target_id, "flatten": true}),
+                None,
+            )
             .await
             .unwrap();
         let session = attached["sessionId"].as_str().unwrap().to_string();
-        let _ = cdp.call("Target.activateTarget", json!({"targetId": target_id}), None).await;
+        let _ = cdp
+            .call(
+                "Target.activateTarget",
+                json!({"targetId": target_id}),
+                None,
+            )
+            .await;
         let cancel = CancellationToken::new();
         wait_for_ready_page(&mut cdp, &session, &cancel)
             .await
@@ -2224,7 +2248,9 @@ mod tests {
         let content = msg.content.unwrap_or_default();
         println!("markdown content:\n---\n{content}\n---");
         assert!(
-            content.lines().any(|line| line.trim() == "## Sample Heading"),
+            content
+                .lines()
+                .any(|line| line.trim() == "## Sample Heading"),
             "expected level-2 heading in:\n{content}"
         );
         for expected in [
@@ -2242,7 +2268,10 @@ mod tests {
             "> quoted line",
             "[Example](https://example.com)",
         ] {
-            assert!(content.contains(expected), "missing {expected:?} in:\n{content}");
+            assert!(
+                content.contains(expected),
+                "missing {expected:?} in:\n{content}"
+            );
         }
     }
 
@@ -2250,7 +2279,10 @@ mod tests {
     #[ignore = "live claude.ai model selection"]
     async fn live_model_selection() {
         let (mut cdp, target_id, session) = open_claude_tab().await;
-        println!("initial model: {}", current_model_label(&mut cdp, &session).await);
+        println!(
+            "initial model: {}",
+            current_model_label(&mut cdp, &session).await
+        );
 
         select_model_in_ui(&mut cdp, &session, "claude-haiku-5-5")
             .await
@@ -2364,7 +2396,10 @@ mod tests {
         println!("usage: {usage:?}");
         assert!(usage.prompt_tokens > 0);
         assert!(usage.completion_tokens > 0);
-        assert_eq!(usage.total_tokens, usage.prompt_tokens + usage.completion_tokens);
+        assert_eq!(
+            usage.total_tokens,
+            usage.prompt_tokens + usage.completion_tokens
+        );
         assert_eq!(msg.role, Role::Assistant);
         assert!(msg.tool_calls.is_none());
         assert!(
@@ -2425,7 +2460,10 @@ mod tests {
 
         // Also verify continuing from a tool response.
         history.add_message(msg.clone());
-        let call = calls.iter().find(|c| c.function.name == "datetime").unwrap();
+        let call = calls
+            .iter()
+            .find(|c| c.function.name == "datetime")
+            .unwrap();
         history.add_message(Message::new_tool_call_response_message(
             &call.id,
             "{\"status\":\"success\",\"datetime\":\"Sat, 19 Dec 2026 03:20:00 +0530\",\"epoch\":1797620000}",

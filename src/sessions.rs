@@ -13,7 +13,7 @@ use crate::agent_loop::AgentEvent;
 use crate::config::AppConfig;
 use crate::providers::{Completion, History, Message, ProviderRegistry, Role};
 
-const SESSION_VERSION: &str = "4";
+const SESSION_VERSION: &str = "5";
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Session {
@@ -34,8 +34,8 @@ pub struct PartialSession {
     pub version: String,
     #[tabled(rename = "ID", display = "format_id")]
     pub id: String,
-    #[tabled(rename = "Title")]
-    pub title: String,
+    #[tabled(rename = "Title", display = "format_title")]
+    pub title: Option<String>,
     #[tabled(rename = "Owner")]
     pub owner: String,
     #[tabled(skip)]
@@ -210,22 +210,41 @@ pub fn list_sessions(keep_invalid: bool) -> Result<Vec<PartialSession>> {
     let mut sessions = Vec::new();
 
     for file in sessions_dir.read_dir()?.flatten() {
-        if let Ok(session) = serde_json::from_reader::<BufReader<File>, PartialSession>(
-            File::open_buffered(file.path())?,
-        ) && session.version == SESSION_VERSION
-        {
-            sessions.push(session);
-        } else if keep_invalid {
-            let invalid_session = PartialSession {
-                id: format!("INVALID SESSION: {}", file.file_name().to_string_lossy()),
-                ..Default::default()
-            };
-
-            sessions.push(invalid_session);
+        let filepath = file.path();
+        match serde_json::from_reader::<BufReader<File>, PartialSession>(File::open_buffered(&filepath)?) {
+            Ok(session) if session.version == SESSION_VERSION => sessions.push(session),
+            Ok(session) => {
+                log::warn!(
+                    "Ignoring session {:?}: version {} (expected {})",
+                    filepath,
+                    session.version,
+                    SESSION_VERSION
+                );
+                if keep_invalid {
+                    sessions.push(invalid_session(&file));
+                }
+            }
+            Err(e) => {
+                log::warn!("Ignoring session {:?}: {e}", filepath);
+                if keep_invalid {
+                    sessions.push(invalid_session(&file));
+                }
+            }
         }
     }
 
     Ok(sessions)
+}
+
+fn invalid_session(file: &std::fs::DirEntry) -> PartialSession {
+    PartialSession {
+        id: format!("INVALID SESSION: {}", file.file_name().to_string_lossy()),
+        ..Default::default()
+    }
+}
+
+fn format_title(title: &Option<String>) -> String {
+    title.clone().unwrap_or_default()
 }
 
 fn format_id(id: &str) -> String {
@@ -237,4 +256,38 @@ fn format_id(id: &str) -> String {
 
 fn format_time(dt: &DateTime<Local>) -> String {
     dt.format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_session_accepts_null_title() {
+        let session = Session::new("user", "tui", "tui");
+        let json = serde_json::to_string(&session).unwrap();
+        assert!(json.contains("\"title\":null"));
+
+        let partial: PartialSession = serde_json::from_str(&json).unwrap();
+        assert_eq!(partial.id, session.id);
+        assert_eq!(partial.version, SESSION_VERSION);
+        assert!(partial.title.is_none());
+    }
+
+    #[test]
+    fn partial_session_formats_title() {
+        let json = serde_json::json!({
+            "version": SESSION_VERSION,
+            "id": "01a2-1234",
+            "title": "Some title",
+            "owner": "user",
+            "platform": "tui",
+            "channel": "tui",
+            "created": "2026-12-26T16:58:01+05:30",
+            "modified": "2026-12-26T16:58:01+05:30",
+        });
+        let partial: PartialSession = serde_json::from_value(json).unwrap();
+        assert_eq!(format_title(&partial.title), "Some title");
+        assert_eq!(format_id(&partial.id), "1234");
+    }
 }

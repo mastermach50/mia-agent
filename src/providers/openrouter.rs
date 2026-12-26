@@ -188,6 +188,25 @@ fn parse_model_data(model: &Value) -> Model {
         None
     };
 
+    let reasoning_levels = if let Some(efforts) = model["reasoning"]["supported_efforts"].as_array()
+    {
+        efforts
+            .iter()
+            .map(|e| e.as_str().map_or_else(|| e.to_string(), str::to_owned))
+            .collect()
+    } else {
+        vec![
+            "max".to_string(),
+            "xhigh".to_string(),
+            "high".to_string(),
+            "medium".to_string(),
+            "low".to_string(),
+            "minimal".to_string(),
+            "none".to_string(),
+            "null".to_string(),
+        ]
+    };
+
     Model {
         id: model["id"].as_str().unwrap_or_default().to_string(),
         name: model["name"].as_str().unwrap_or_default().to_string(),
@@ -197,6 +216,7 @@ fn parse_model_data(model: &Value) -> Model {
             .unwrap_or(&serde_json::Map::new())["max_completion_tokens"]
             .as_u64()
             .unwrap_or_default(),
+        reasoning_levels,
         vision_capable: input_modalities.contains(&json!("image")),
         pricing,
     }
