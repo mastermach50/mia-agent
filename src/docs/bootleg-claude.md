@@ -13,3 +13,4 @@ The model listing stuff and model capabilities of the provider can be hardcoded 
 - Use headed chromium for everything, not google-chrome
 - Set the context length as 200k (hardcoded)
 - Add a command called `mia bootleg login` that simply opens the browser at the bootleg chrome profile used for this so that the user can login.
+- Image attachments are not supported: image data is omitted from the prompt payload and replaced with a text note.

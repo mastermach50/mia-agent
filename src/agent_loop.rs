@@ -15,7 +15,8 @@ use crate::agent_tools::{
 };
 use crate::config::AppConfig;
 use crate::providers::{
-    Completion, History, Message, MessageTime, PartialMessage, ProviderRegistry, Role, Status,
+    Completion, History, Message, MessageImage, MessageTime, PartialMessage, ProviderRegistry, Role,
+    Status,
 };
 
 /// A handle to the agent's thread.
@@ -47,6 +48,7 @@ pub enum AgentEvent {
     PartialToolOutput(String),
     HarnessMessage(String),
     UserMessage(Message),
+    AttachmentMessage(Message),
     TitleUpdate(String),
     PermissionRequest(PermissionRequest),
     TurnFinished(Message, History),
@@ -179,6 +181,14 @@ impl AgentHandle {
         self.tx.send(AgentEvent::UserMessage(msg.clone())).unwrap();
 
         trace!("Queued user message injected");
+    }
+
+    fn attachment_msg(&self, msg: &Message) {
+        self.tx
+            .send(AgentEvent::AttachmentMessage(msg.clone()))
+            .unwrap();
+
+        trace!("Attachment message sent");
     }
 
     fn turn_finished(&self, msg: &Message, history: History) {
@@ -335,6 +345,10 @@ pub async fn run_agent(
         // Append the result of the tool calls to the history and continue the loop
         if let Some(tool_calls) = assistant_msg.tool_calls {
             handle.assistant_status_update(Status::CallingTools);
+            // Images attached by the tool calls in this assistant message are
+            // collected here and injected after all tool responses.
+            let mut pending_images: Vec<MessageImage> = Vec::new();
+            let mut attachment_notes: Vec<String> = Vec::new();
             for tool_call in tool_calls {
                 let tool_name = tool_call.function.name.clone();
                 let tool_args = tool_call.function.arguments.clone();
@@ -365,6 +379,7 @@ pub async fn run_agent(
                         None
                     }
                 };
+                let tool_images = ctx.take_images();
                 drop(ctx);
 
                 let (status, payload) = match call_result {
@@ -402,6 +417,27 @@ pub async fn run_agent(
                 );
                 handle.tool_response_msg(&tc_response);
                 history.add_message(tc_response);
+
+                if matches!(&status, ToolStatus::Success) && !tool_images.is_empty() {
+                    pending_images.extend(tool_images);
+                    attachment_notes.push(format!(
+                        "`{tool_name}` (tool call id `{}`)",
+                        tool_call.id
+                    ));
+                }
+            }
+            // Inject attached images as a single message after all tool
+            // responses so every tool call stays paired with its response.
+            if !pending_images.is_empty() {
+                let note = format!(
+                    "Attached {} image(s) from tool call(s): {}.",
+                    pending_images.len(),
+                    attachment_notes.join(", ")
+                );
+                let attachment_message =
+                    Message::new_image_attachment_message(pending_images, note);
+                handle.attachment_msg(&attachment_message);
+                history.add_message(attachment_message);
             }
             continue 'agent_iteration;
         }
@@ -427,6 +463,7 @@ pub async fn run_agent(
         model: None,
         content: Some("EOT".to_string()), // End of Turn
         reasoning: None,
+        images: Vec::new(),
         tool_calls: None,
         tool_call_id: None,
         usage: None,

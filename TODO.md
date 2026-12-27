@@ -16,14 +16,17 @@
 - Model info store
 - Re implement single prompt command
 - Make session pruning
-- Context compression
 - Ultra light mode
+- Context compression
 - Auxillary model config
 - Custom config defined providers
+- Add grim to runtimeDeps
 
 # Long Term
-- Graceful error handling in API calls
-- Add skills support
-- Add python based tools
-- Git style diffs
+- Add skills support !important
 - Add MCP support
+- Add python based tools
+- STT
+- Computer use
+- Git style diffs
+- Graceful error handling in API calls

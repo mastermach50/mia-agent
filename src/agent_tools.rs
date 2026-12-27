@@ -8,7 +8,10 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use crate::{agent_loop::AgentHandle, providers::Message};
+use crate::{
+    agent_loop::AgentHandle,
+    providers::{Message, MessageImage},
+};
 
 mod bg_proc;
 pub mod common;
@@ -27,6 +30,7 @@ mod fs_tree;
 mod fs_write_file;
 mod memory;
 mod notify;
+mod screenshot;
 mod web_extract;
 mod web_search;
 
@@ -52,6 +56,10 @@ pub struct ToolContext<'a> {
     /// Final tool output. Boxed because it borrows the agent's message history.
     on_tool_output: Box<dyn FnMut(&Message) + Send + Sync + 'a>,
     pub session_id: &'a str,
+    /// Images attached by the current tool call. Tools append via
+    /// [`ToolContext::attach_image`]; the agent loop drains them after the tool
+    /// returns via `take_images` and injects them into the conversation.
+    images: Vec<MessageImage>,
 }
 
 impl<'a> ToolContext<'a> {
@@ -67,7 +75,23 @@ impl<'a> ToolContext<'a> {
             on_partial_tool_output,
             on_tool_output,
             session_id,
+            images: Vec::new(),
         }
+    }
+
+    /// Attach an image to the current tool call's result.
+    ///
+    /// Attached images are delivered to the LLM as a multimodal user message
+    /// after the tool responses for this assistant turn, never inside the
+    /// tool-result JSON payload.
+    pub fn attach_image(&mut self, image: MessageImage) {
+        self.images.push(image);
+    }
+
+    /// Drain the images attached by the finished tool call. Used by the agent
+    /// loop after the tool returns.
+    pub(crate) fn take_images(&mut self) -> Vec<MessageImage> {
+        std::mem::take(&mut self.images)
     }
 
     /// Build a context whose callbacks discard all output. Only for tests.
@@ -78,6 +102,7 @@ impl<'a> ToolContext<'a> {
             on_partial_tool_output: Arc::new(|_| {}),
             on_tool_output: Box::new(|_| {}),
             session_id,
+            images: Vec::new(),
         }
     }
 }
@@ -189,6 +214,7 @@ impl ToolRegistry {
         Self::register(&mut registry, exec_shell::ExecShell);
         Self::register(&mut registry, exec_python::ExecPython);
         Self::register(&mut registry, notify::Notify);
+        Self::register(&mut registry, screenshot::Screenshot);
         Self::register(&mut registry, doc_create::DocCreate);
         Self::register(&mut registry, doc_convert::DocConvert);
         Self::register(&mut registry, web_search::WebSearch);

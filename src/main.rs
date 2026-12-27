@@ -158,6 +158,7 @@ async fn main() -> Result<()> {
             }
         },
         cli::SubCommands::Tools => {
+            let _ = AppConfig::validate_config().await; // Current model needs to be resolved for vision capability but don't error out if config is invalid
             println!("Available Tools:");
             println!(
                 "{} | {} | {}",
@@ -186,7 +187,7 @@ async fn main() -> Result<()> {
             }
         }
         cli::SubCommands::Tui { new, resume } => {
-            AppConfig::validate_config()?;
+            AppConfig::validate_config().await?;
             info!("Starting TUI...");
             if new {
                 tui::run(tui::StartType::New).await?;

@@ -213,8 +213,12 @@ impl AppConfig {
         APP_CONFIG_CACHE.read().unwrap().clone()
     }
 
-    /// Validate the app config
-    pub fn validate_config() -> Result<()> {
+    /// Validate the app config and resolve + cache the current model.
+    ///
+    /// Paths that require a valid model (e.g. starting the TUI) call this, so
+    /// the resolved model details (context size, vision capability, ...) are
+    /// available from `ProviderRegistry::current_model` afterwards.
+    pub async fn validate_config() -> Result<()> {
         let config = Self::config();
 
         // Validate provider and check if api key is present
@@ -222,11 +226,19 @@ impl AppConfig {
         if provider_id.is_empty() {
             bail!("No provider set");
         }
-        ProviderRegistry::validate(&provider_id).unwrap(); // QUES: Maybe properly print errors
+        ProviderRegistry::validate(&provider_id).map_err(anyhow::Error::msg)?;
 
         if config.model.name.is_empty() {
             bail!("No model set");
         }
+
+        // Resolve the configured model and cache its details
+        let model = ProviderRegistry::current()
+            .model(&config.model.name)
+            .await
+            .context("Failed to fetch model details")?
+            .context("Could not find specified model")?;
+        ProviderRegistry::cache_current_model(model);
 
         // Check for Tavily API key (warning only, tools will just be unavailable)
         if env::var("TAVILY_API_KEY").is_err() {

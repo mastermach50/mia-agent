@@ -99,6 +99,7 @@ pub async fn execute_command(state: &mut AppState, command: &str) -> Result<()> 
                 .await
                 && let Some(model) = model
             {
+                ProviderRegistry::cache_current_model(model.clone());
                 state.model = model;
             }
             state.redraw = true;

@@ -29,6 +29,7 @@ use crate::{
     providers::{
         Completion, FunctionCall, History, Message, MessageTime, Model, PartialMessage,
         PartialMessageCallback, Provider, Role, Status, StatusCallback, TokenUsage, ToolCall,
+        openai_messages,
     },
 };
 
@@ -1397,7 +1398,9 @@ fn build_prompt(
         "model": model,
         "reasoning_effort": reasoning,
         "session_id": session_id,
-        "messages": history.clean_messages(),
+        // Bootleg Claude does not support image attachments; `openai_messages`
+        // with `vision_capable = false` omits image data and leaves a text note.
+        "messages": openai_messages(history, false),
         "tools": if tools.is_empty() { json!([]) } else { ToolRegistry::schema(tools) },
     });
 
@@ -1899,6 +1902,7 @@ fn parse_assistant_output(raw: &str, model: &str) -> Message {
         } else {
             Some(content)
         },
+        images: Vec::new(),
         tool_calls: if tool_calls.is_empty() {
             None
         } else {
@@ -1936,6 +1940,7 @@ mod tests {
             model: None,
             reasoning: Some("thinking hard".to_string()),
             content: Some("hello world".to_string()),
+            images: Vec::new(),
             tool_calls: Some(vec![ToolCall {
                 id: "call_1".to_string(),
                 type_field: "function".to_string(),

@@ -9,6 +9,10 @@ use std::env::consts::ARCH;
 use std::env::consts::OS;
 use std::sync::Arc;
 use std::sync::OnceLock;
+use std::sync::RwLock;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 
 use serde::Deserialize;
 use serde::Serialize;
@@ -70,6 +74,12 @@ pub enum Role {
 
     /// Only used internally. Never passed to an endpoint.
     ///
+    /// Role used for tool-produced image attachments. Providers map this to a
+    /// `user` message with multimodal content parts when sending to the API.
+    ImageAttachment,
+
+    /// Only used internally. Never passed to an endpoint.
+    ///
     /// Role used by harness messages.
     Harness,
 
@@ -117,6 +127,25 @@ pub enum MessageTime {
     Range(DateTime<Local>, DateTime<Local>),
 }
 
+/// An image attached to a message, stored inline in the chat history.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct MessageImage {
+    /// MIME type of the image, e.g. `image/png`.
+    pub mime: String,
+    /// Base64 encoded image bytes.
+    pub data_base64: String,
+}
+
+impl MessageImage {
+    /// Create an attachment by base64 encoding raw image bytes.
+    pub fn from_bytes(mime: &str, bytes: &[u8]) -> Self {
+        Self {
+            mime: mime.to_string(),
+            data_base64: BASE64.encode(bytes),
+        }
+    }
+}
+
 /// A message that can appear in history
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Message {
@@ -143,6 +172,12 @@ pub struct Message {
     /// Might be present on assistant messages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+
+    /// Images attached to this message, stored inline so they persist in the
+    /// session. Never serialized directly to providers; `openai_messages`
+    /// expands them into multimodal content parts on the wire.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<MessageImage>,
 
     /// The tool calls that the assistant wants to make.
     ///
@@ -200,6 +235,7 @@ impl Message {
             model: None,
             reasoning: None,
             content: Some(content.into()),
+            images: Vec::new(),
             tool_calls: None,
             tool_call_id: None,
             usage: None,
@@ -234,11 +270,34 @@ impl Message {
             model: None,
             reasoning: None,
             content: Some(content.into()),
+            images: Vec::new(),
             tool_calls: None,
             tool_call_id: Some(tool_call_id.into()),
             usage: None,
             cost: None,
             time: Some(time),
+        }
+    }
+
+    /// Create a new image attachment message.
+    ///
+    /// The message is stored with [`Role::ImageAttachment`] and mapped to a
+    /// wire `user` message when sent to a provider.
+    pub fn new_image_attachment_message(
+        images: Vec<MessageImage>,
+        content: impl Into<String>,
+    ) -> Self {
+        Message {
+            role: Role::ImageAttachment,
+            model: None,
+            reasoning: None,
+            content: Some(content.into()),
+            images,
+            tool_calls: None,
+            tool_call_id: None,
+            usage: None,
+            cost: None,
+            time: Some(MessageTime::Instant(Local::now())),
         }
     }
 }
@@ -281,7 +340,16 @@ impl History {
     pub fn clean_messages(&self) -> Vec<Message> {
         self.messages
             .iter()
-            .filter(|m| [Role::Assistant, Role::System, Role::User, Role::Tool].contains(&m.role))
+            .filter(|m| {
+                [
+                    Role::Assistant,
+                    Role::System,
+                    Role::User,
+                    Role::Tool,
+                    Role::ImageAttachment,
+                ]
+                .contains(&m.role)
+            })
             .cloned()
             .update(|m| {
                 m.usage = None;
@@ -289,6 +357,64 @@ impl History {
             })
             .collect()
     }
+}
+
+/// Convert the message history to OpenAI Chat Completions `messages` JSON.
+///
+/// Internal roles such as [`Role::ImageAttachment`] are mapped to wire roles
+/// (image attachments become `user` messages). Messages carrying images are
+/// serialized with multimodal content parts; when `vision_capable` is false the
+/// image data is replaced by a text placeholder so the request stays valid.
+pub fn openai_messages(history: &History, vision_capable: bool) -> Vec<serde_json::Value> {
+    history
+        .clean_messages()
+        .into_iter()
+        .map(|mut message| {
+            // Take images out so they are never serialized into the wire JSON;
+            // they are expanded into content parts (or omitted) below.
+            let images = std::mem::take(&mut message.images);
+            let mut value =
+                serde_json::to_value(&message).expect("Message serialization cannot fail");
+            if message.role == Role::ImageAttachment {
+                value["role"] = serde_json::json!("user");
+            }
+
+            if !images.is_empty() {
+                if vision_capable {
+                    let mut parts = Vec::new();
+                    if let Some(content) = &message.content
+                        && !content.is_empty()
+                    {
+                        parts.push(serde_json::json!({ "type": "text", "text": content }));
+                    }
+                    for image in &images {
+                        parts.push(serde_json::json!({
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!(
+                                    "data:{};base64,{}",
+                                    image.mime, image.data_base64
+                                )
+                            }
+                        }));
+                    }
+                    value["content"] = serde_json::Value::Array(parts);
+                } else {
+                    let mut content = message.content.clone().unwrap_or_default();
+                    if !content.is_empty() {
+                        content.push(' ');
+                    }
+                    content.push_str(&format!(
+                        "[{} image attachment(s) omitted: images are not supported by the current provider/model]",
+                        images.len()
+                    ));
+                    value["content"] = serde_json::Value::String(content);
+                }
+            }
+
+            value
+        })
+        .collect()
 }
 
 /// A partial message, used to output streamed content to the UI.
@@ -377,6 +503,10 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
 type RegistryType = HashMap<String, Arc<dyn Provider>>;
 static REGISTRY: OnceLock<RegistryType> = OnceLock::new();
 
+/// Details of the current model, resolved and cached by
+/// `AppConfig::validate_config` (and refreshed when the model is changed).
+static CURRENT_MODEL: RwLock<Option<Model>> = RwLock::new(None);
+
 /// Provider registry management.
 pub struct ProviderRegistry;
 impl ProviderRegistry {
@@ -401,6 +531,24 @@ impl ProviderRegistry {
     /// Register a provider.
     fn register(registry: &mut RegistryType, provider: impl Provider + 'static) {
         registry.insert(provider.id().to_string(), Arc::new(provider));
+    }
+
+    /// Cache the details of the current model.
+    ///
+    /// Called on paths that require a valid model so capability checks (such
+    /// as tool availability) don't have to refetch model details.
+    pub fn cache_current_model(model: Model) {
+        *CURRENT_MODEL
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(model);
+    }
+
+    /// Get the cached details of the current model, if it has been resolved.
+    pub fn current_model() -> Option<Model> {
+        CURRENT_MODEL
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Checks if a given provider id is valid or not
@@ -446,4 +594,77 @@ pub fn mia_user_agent() -> HeaderValue {
 
 pub fn mia_referrer() -> HeaderValue {
     "https://mia.mathewma3.in".parse().unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image_message() -> Message {
+        Message::new_image_attachment_message(
+            vec![MessageImage::from_bytes("image/png", b"png-bytes")],
+            "Attached 1 image from screenshot.",
+        )
+    }
+
+    #[test]
+    fn openai_messages_maps_image_attachment_to_user_content_parts() {
+        let mut history = History::new();
+        history.add_message(Message::new_user_message("hello"));
+        history.add_message(image_message());
+
+        let wire = openai_messages(&history, true);
+        assert_eq!(wire.len(), 2);
+        assert_eq!(wire[0]["role"], "user");
+        assert_eq!(wire[0]["content"], "hello");
+        assert!(wire[0].get("images").is_none());
+
+        assert_eq!(wire[1]["role"], "user");
+        assert!(wire[1].get("images").is_none());
+        let parts = wire[1]["content"].as_array().unwrap();
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[0]["text"], "Attached 1 image from screenshot.");
+        assert_eq!(parts[1]["type"], "image_url");
+        let url = parts[1]["image_url"]["url"].as_str().unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
+        assert!(url.ends_with(&BASE64.encode(b"png-bytes")));
+    }
+
+    #[test]
+    fn openai_messages_omits_images_without_vision() {
+        let mut history = History::new();
+        history.add_message(image_message());
+
+        let wire = openai_messages(&history, false);
+        assert_eq!(wire[0]["role"], "user");
+        let content = wire[0]["content"].as_str().unwrap();
+        assert!(content.contains("1 image attachment(s) omitted"));
+        assert!(!content.contains(&BASE64.encode(b"png-bytes")));
+    }
+
+    #[test]
+    fn message_with_images_roundtrips_through_session_json() {
+        let msg = image_message();
+        let json = serde_json::to_string(&msg).unwrap();
+        let restored: Message = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.role, Role::ImageAttachment);
+        assert_eq!(restored.images.len(), 1);
+        assert_eq!(restored.images[0].mime, "image/png");
+        assert_eq!(restored.images[0].data_base64, BASE64.encode(b"png-bytes"));
+
+        // Old sessions without the images field still deserialize.
+        let legacy: Message =
+            serde_json::from_str(r#"{"role":"user","content":"hi"}"#).unwrap();
+        assert!(legacy.images.is_empty());
+    }
+
+    #[test]
+    fn clean_messages_keeps_image_attachments() {
+        let mut history = History::new();
+        history.add_message(image_message());
+        history.add_message(Message::new_harness_message("hidden"));
+        let cleaned = history.clean_messages();
+        assert_eq!(cleaned.len(), 1);
+        assert_eq!(cleaned[0].role, Role::ImageAttachment);
+    }
 }

@@ -15,8 +15,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     agent_tools::{PermissionClass, ToolRegistry},
     providers::{
-        Completion, History, Model, PartialMessageCallback, Provider, StatusCallback, mia_referrer,
-        mia_user_agent, openai_compat,
+        Completion, History, Model, PartialMessageCallback, Provider, ProviderRegistry,
+        StatusCallback, mia_referrer, mia_user_agent, openai_compat, openai_messages,
     },
 };
 
@@ -137,8 +137,11 @@ impl Provider for LlamaCpp {
     ) -> Result<Completion> {
         let client = self.get_client();
 
+        let vision_capable = ProviderRegistry::current_model()
+            .is_some_and(|cached| cached.vision_capable);
+
         let mut payload = json!({
-            "messages": history.clean_messages(),
+            "messages": openai_messages(history, vision_capable),
             "model": model,
             "stream": stream
         });

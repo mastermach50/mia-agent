@@ -69,22 +69,9 @@ pub async fn run(start_type: StartType) -> Result<()> {
         .context("Failed to push keyboard enhancement flags")?;
     }
 
-    // Verify model exists and get its details
-    match ProviderRegistry::current()
-        .model(&AppConfig::config().model.name)
-        .await
-    {
-        Ok(model) => {
-            if let Some(model) = model {
-                state.model = model;
-            } else {
-                bail!("Could not find specified model");
-            }
-        }
-        Err(_) => {
-            bail!("Failed to fetch model details");
-        }
-    };
+    // Model details were resolved and cached by `AppConfig::validate_config`
+    state.model = ProviderRegistry::current_model()
+        .context("Model details not resolved; validate config first")?;
 
     match start_type {
         StartType::New => {
@@ -505,6 +492,26 @@ impl AppState {
             Role::Assistant => "Mia".fg(MIA),
             Role::Harness => "Harness".fg(HARNESS),
             Role::User => AppConfig::config().tui.username.fg(USER),
+            Role::ImageAttachment => {
+                let mut lines = Vec::new();
+                if let Some(content) = &msg.content
+                    && !content.is_empty()
+                {
+                    lines.push(Line::from(content.clone()).dark_gray());
+                }
+                for image in &msg.images {
+                    let approx_bytes = (image.data_base64.len() as u64) * 3 / 4;
+                    lines.push(
+                        Line::from(format!(
+                            "󰋩 [image: {}, {:.1} KB]",
+                            image.mime,
+                            approx_bytes as f64 / 1024.0
+                        ))
+                        .fg(BLUE),
+                    );
+                }
+                return lines;
+            }
             Role::ToolOutput => {
                 if !AppConfig::config().tui.show_tool_output {
                     return Vec::new();
@@ -804,6 +811,7 @@ impl AppState {
                         model: None,
                         reasoning: Some(String::new()),
                         content: Some(String::new()),
+                        images: Vec::new(),
                         tool_calls: None,
                         tool_call_id: None,
                         usage: None,
@@ -875,6 +883,12 @@ impl AppState {
                     self.session.save()?;
                     self.rendered_messages.push(self.render_message(&msg));
                     self.auto_scroll = true;
+                }
+                AgentEvent::AttachmentMessage(msg) => {
+                    // Images attached by a tool call
+                    self.session.history.add_message(msg.clone());
+                    self.session.save()?;
+                    self.rendered_messages.push(self.render_message(&msg));
                 }
                 AgentEvent::TitleUpdate(title) => {
                     execute!(std::io::stdout(), crossterm::terminal::SetTitle(&title))?;

@@ -1,9 +1,9 @@
 # Agent Tools
 
 ## Implementation rules
-- Keep the existing Tool trait, ToolRegistry. Only modify the files inside agent_tools/.
+- Keep the existing Tool trait and ToolRegistry signatures. Changes outside agent_tools/ are only allowed for cross-cutting features such as image attachments.
 - Permission class is decided per call:
-  - ReadOnly: datetime, fs_read_file, fs_list_dir, fs_tree, fs_search_*, web_*
+  - ReadOnly: datetime, fs_read_file, fs_list_dir, fs_tree, fs_search_*, web_*, screenshot
   - Write: fs_write_file, fs_edit_file, fs_file_ops, doc_*, memory, notify
   - Execute: exec_python, exec_shell, bg_proc
 - All tool responses must contain a "status" key with value either "success" or "error". If it is an error then it must specify the reason with the key "reason". 
@@ -13,6 +13,8 @@
 - All tools use nerdfont icons for their icons.
 - Outputs are never split into stdout and stderr anywhere in the processing, so that the order of the output is preserved.
 - All information about what a tool did is returned to the agent, including all info about how a tool failed in case of failure.
+- Tools that produce images (currently screenshot) return metadata in the JSON payload and attach the image with ToolContext::attach_image. Images are stored inline in the message history and sent to the model as multimodal content parts after the tool responses of the turn.
+- Models that are not vision capable must not be offered image tools; availability reports the reason.
 - For any tool that takes in a path as an argument the paths is always expanded to resolve any ~ in it.
 - Background processes created are all killed when the program exits using a Drop implementation.
 - Background processes must die if the parent process (agent) dies.
@@ -395,6 +397,25 @@ If the commands required to send notifications are available, can vary by OS.
 
 ### Output
 - status
+
+---
+
+## screenshot
+### Description
+Capture the current screen and attach the image to the next model message so you can see what is on the screen. Use this when the user refers to something visible on their desktop or when you need to inspect UI state. The tool result only contains metadata; the image itself is attached automatically.
+
+### Parameters
+No parameters.
+
+### Availability
+If a screenshot command is available for the current platform/display server and the current model supports vision.
+
+### Output
+- status
+- mime
+- width
+- height
+- size_bytes
 
 ---
 
