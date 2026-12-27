@@ -102,6 +102,7 @@ pub async fn execute_command(state: &mut AppState, command: &str) -> Result<()> 
                 state.model = model;
             }
             state.redraw = true;
+            state.re_render_messages()?; // To update the info in the logo
         }
         "redraw" => {
             state.redraw = true;
