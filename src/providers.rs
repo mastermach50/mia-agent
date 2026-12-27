@@ -196,9 +196,9 @@ pub struct Message {
     /// Might be present on assistant messages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
-    
+
     /// The cost of generating the message.
-    /// 
+    ///
     /// Might be present on assistant messages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<Decimal>,
@@ -332,12 +332,13 @@ impl History {
         self.messages.push(message);
     }
 
-    /// Get a clean messages vec from the history, will stuff like harness messages removed.
-    /// Providers send this, never the raw messages vec from history.
+    /// Convert the message history to OpenAI Chat Completions `messages` JSON.
     ///
-    /// QUES: Should more stuff be cleaned from the messages?
-    /// QUES: Is this the right approach when the messages are very big
-    pub fn clean_messages(&self) -> Vec<Message> {
+    /// Internal roles such as [`Role::ImageAttachment`] are mapped to wire roles
+    /// (image attachments become `user` messages). Messages carrying images are
+    /// serialized with multimodal content parts; when `vision_capable` is false the
+    /// image data is replaced by a text placeholder so the request stays valid.
+    pub fn openai_messages(&self, vision_capable: bool) -> Vec<serde_json::Value> {
         self.messages
             .iter()
             .filter(|m| {
@@ -355,66 +356,54 @@ impl History {
                 m.usage = None;
                 m.time = None;
             })
+            .into_iter()
+            .map(|mut message| {
+                // Take images out so they are never serialized into the wire JSON;
+                // they are expanded into content parts (or omitted) below.
+                let images = std::mem::take(&mut message.images);
+                let mut value =
+                    serde_json::to_value(&message).expect("Message serialization cannot fail");
+                if message.role == Role::ImageAttachment {
+                    value["role"] = serde_json::json!("user");
+                }
+
+                if !images.is_empty() {
+                    if vision_capable {
+                        let mut parts = Vec::new();
+                        if let Some(content) = &message.content
+                            && !content.is_empty()
+                        {
+                            parts.push(serde_json::json!({ "type": "text", "text": content }));
+                        }
+                        for image in &images {
+                            parts.push(serde_json::json!({
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": format!(
+                                        "data:{};base64,{}",
+                                        image.mime, image.data_base64
+                                    )
+                                }
+                            }));
+                        }
+                        value["content"] = serde_json::Value::Array(parts);
+                    } else {
+                        let mut content = message.content.clone().unwrap_or_default();
+                        if !content.is_empty() {
+                            content.push(' ');
+                        }
+                        content.push_str(&format!(
+                            "[{} image attachment(s) omitted: images are not supported by the current provider/model]",
+                            images.len()
+                        ));
+                        value["content"] = serde_json::Value::String(content);
+                    }
+                }
+
+                value
+            })
             .collect()
     }
-}
-
-/// Convert the message history to OpenAI Chat Completions `messages` JSON.
-///
-/// Internal roles such as [`Role::ImageAttachment`] are mapped to wire roles
-/// (image attachments become `user` messages). Messages carrying images are
-/// serialized with multimodal content parts; when `vision_capable` is false the
-/// image data is replaced by a text placeholder so the request stays valid.
-pub fn openai_messages(history: &History, vision_capable: bool) -> Vec<serde_json::Value> {
-    history
-        .clean_messages()
-        .into_iter()
-        .map(|mut message| {
-            // Take images out so they are never serialized into the wire JSON;
-            // they are expanded into content parts (or omitted) below.
-            let images = std::mem::take(&mut message.images);
-            let mut value =
-                serde_json::to_value(&message).expect("Message serialization cannot fail");
-            if message.role == Role::ImageAttachment {
-                value["role"] = serde_json::json!("user");
-            }
-
-            if !images.is_empty() {
-                if vision_capable {
-                    let mut parts = Vec::new();
-                    if let Some(content) = &message.content
-                        && !content.is_empty()
-                    {
-                        parts.push(serde_json::json!({ "type": "text", "text": content }));
-                    }
-                    for image in &images {
-                        parts.push(serde_json::json!({
-                            "type": "image_url",
-                            "image_url": {
-                                "url": format!(
-                                    "data:{};base64,{}",
-                                    image.mime, image.data_base64
-                                )
-                            }
-                        }));
-                    }
-                    value["content"] = serde_json::Value::Array(parts);
-                } else {
-                    let mut content = message.content.clone().unwrap_or_default();
-                    if !content.is_empty() {
-                        content.push(' ');
-                    }
-                    content.push_str(&format!(
-                        "[{} image attachment(s) omitted: images are not supported by the current provider/model]",
-                        images.len()
-                    ));
-                    value["content"] = serde_json::Value::String(content);
-                }
-            }
-
-            value
-        })
-        .collect()
 }
 
 /// A partial message, used to output streamed content to the UI.
@@ -538,9 +527,7 @@ impl ProviderRegistry {
     /// Called on paths that require a valid model so capability checks (such
     /// as tool availability) don't have to refetch model details.
     pub fn cache_current_model(model: Model) {
-        *CURRENT_MODEL
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = Some(model);
+        *CURRENT_MODEL.write().unwrap_or_else(|e| e.into_inner()) = Some(model);
     }
 
     /// Get the cached details of the current model, if it has been resolved.
@@ -613,7 +600,7 @@ mod tests {
         history.add_message(Message::new_user_message("hello"));
         history.add_message(image_message());
 
-        let wire = openai_messages(&history, true);
+        let wire = history.openai_messages(true);
         assert_eq!(wire.len(), 2);
         assert_eq!(wire[0]["role"], "user");
         assert_eq!(wire[0]["content"], "hello");
@@ -635,7 +622,7 @@ mod tests {
         let mut history = History::new();
         history.add_message(image_message());
 
-        let wire = openai_messages(&history, false);
+        let wire = history.openai_messages(false);
         assert_eq!(wire[0]["role"], "user");
         let content = wire[0]["content"].as_str().unwrap();
         assert!(content.contains("1 image attachment(s) omitted"));
@@ -653,18 +640,7 @@ mod tests {
         assert_eq!(restored.images[0].data_base64, BASE64.encode(b"png-bytes"));
 
         // Old sessions without the images field still deserialize.
-        let legacy: Message =
-            serde_json::from_str(r#"{"role":"user","content":"hi"}"#).unwrap();
+        let legacy: Message = serde_json::from_str(r#"{"role":"user","content":"hi"}"#).unwrap();
         assert!(legacy.images.is_empty());
-    }
-
-    #[test]
-    fn clean_messages_keeps_image_attachments() {
-        let mut history = History::new();
-        history.add_message(image_message());
-        history.add_message(Message::new_harness_message("hidden"));
-        let cleaned = history.clean_messages();
-        assert_eq!(cleaned.len(), 1);
-        assert_eq!(cleaned[0].role, Role::ImageAttachment);
     }
 }

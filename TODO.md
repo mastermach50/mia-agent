@@ -8,19 +8,16 @@
 
 # Short Term
 ## Tools
-- Read image tool
 - Stateful shell
 
 ## Other
 - Usage in partial messages
-- Model info store
 - Re implement single prompt command
 - Make session pruning
 - Ultra light mode
 - Context compression
 - Auxillary model config
 - Custom config defined providers
-- Add grim to runtimeDeps
 
 # Long Term
 - Add skills support !important

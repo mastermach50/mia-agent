@@ -16,7 +16,7 @@ use crate::{
     agent_tools::{PermissionClass, ToolRegistry},
     providers::{
         Completion, History, Model, PartialMessageCallback, Provider, ProviderRegistry,
-        StatusCallback, mia_referrer, mia_user_agent, openai_compat, openai_messages,
+        StatusCallback, mia_referrer, mia_user_agent, openai_compat,
     },
 };
 
@@ -137,11 +137,11 @@ impl Provider for LlamaCpp {
     ) -> Result<Completion> {
         let client = self.get_client();
 
-        let vision_capable = ProviderRegistry::current_model()
-            .is_some_and(|cached| cached.vision_capable);
+        let vision_capable =
+            ProviderRegistry::current_model().is_some_and(|cached| cached.vision_capable);
 
         let mut payload = json!({
-            "messages": openai_messages(history, vision_capable),
+            "messages": history.openai_messages(vision_capable),
             "model": model,
             "stream": stream
         });

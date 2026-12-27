@@ -29,7 +29,6 @@ use crate::{
     providers::{
         Completion, FunctionCall, History, Message, MessageTime, Model, PartialMessage,
         PartialMessageCallback, Provider, Role, Status, StatusCallback, TokenUsage, ToolCall,
-        openai_messages,
     },
 };
 
@@ -213,7 +212,7 @@ fn hardcoded_models() -> Vec<Model> {
                 "extra".to_string(),
                 "max".to_string(),
             ],
-            vision_capable: true,
+            vision_capable: false,
             pricing: None,
         }
     }
@@ -1400,7 +1399,7 @@ fn build_prompt(
         "session_id": session_id,
         // Bootleg Claude does not support image attachments; `openai_messages`
         // with `vision_capable = false` omits image data and leaves a text note.
-        "messages": openai_messages(history, false),
+        "messages": history.openai_messages(false),
         "tools": if tools.is_empty() { json!([]) } else { ToolRegistry::schema(tools) },
     });
 

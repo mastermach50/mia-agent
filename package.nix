@@ -10,6 +10,7 @@
   python3,
   pandoc,
   typst,
+  grim,
   texliveFull,
   ripgrep,
   tree,
@@ -31,6 +32,7 @@ let
     bash
     ripgrep
     fd
+    grim
     pandoc
     typst
     texliveFull
