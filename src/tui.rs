@@ -1,5 +1,6 @@
 use std::{
-    borrow::Cow, time::{Duration, Instant},
+    borrow::Cow,
+    time::{Duration, Instant},
 };
 
 use ansi_to_tui::IntoText;
@@ -15,7 +16,12 @@ use crossterm::{
     terminal::supports_keyboard_enhancement,
 };
 use ratatui::{
-    Frame, buffer::Buffer, layout::{Constraint, Direction, Layout, Rect}, style::{Style, Stylize}, text::{Line, Span, Text}, widgets::{
+    Frame,
+    buffer::Buffer,
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Style, Stylize},
+    text::{Line, Span, Text},
+    widgets::{
         Block, BorderType, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
         Widget, Wrap,
     },
@@ -27,18 +33,27 @@ use textwrap::WordSplitter;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
-    agent_loop::{AgentEvent, AgentHandle, PermissionRequest}, agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry}, config::AppConfig, providers::{Message, MessageTime, Model, ProviderRegistry, Role, Status}, sessions::Session, system_prompt::tui_system_prompt, tui::{
-        colors::{BLUE, GREEN, HARNESS, MIA, RED, USER, YELLOW}, logo::get_logo, splash_screen::draw_splash_screen, statusbar::{SPINNER_FRAMES, create_bottom_statusbar, create_top_statusbar},
+    agent_loop::{AgentEvent, AgentHandle, PermissionRequest},
+    agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry},
+    config::AppConfig,
+    providers::{Message, MessageTime, Model, ProviderRegistry, Role, Status},
+    sessions::Session,
+    system_prompt::tui_system_prompt,
+    tui::{
+        colors::{BLUE, GREEN, HARNESS, MIA, RED, USER, YELLOW},
+        logo::get_logo,
+        splash_screen::draw_splash_screen,
+        statusbar::{SPINNER_FRAMES, create_bottom_statusbar, create_top_statusbar},
     },
 };
 
+mod colors;
 mod commands;
 mod logo;
 mod shell_highlight;
 pub(crate) mod splash_screen;
 mod statusbar;
 mod tui_history;
-mod colors;
 
 const PLACEHOLDER: &str = "Type something...";
 const PLACEHOLDER_BUSY: &str = "Executing... Enter queues prompt, Ctrl+C cancels";
@@ -299,6 +314,21 @@ impl AppState {
     fn recalc(&mut self) {
         self.spinner_idx = (self.spinner_idx + 1) % SPINNER_FRAMES.len();
         self.recalculate_scroll_offset();
+
+        // Update time range on partial message since if no chunks are received
+        // for a long time then the time range on the message becomes outdated
+        if let Some(partial_message) = &mut self.partial_message
+            && let Some(time) = &partial_message.time
+            && let MessageTime::Range(start, _) = time
+        {
+            partial_message.time = Some(MessageTime::Range(*start, Local::now()));
+        }
+
+        if let Some(partial_message) = &self.partial_message
+            && let rendered = self.render_message(partial_message)
+        {
+            self.rendered_partial_message = Some(rendered)
+        }
     }
 
     fn input_height(&self) -> usize {
@@ -560,8 +590,7 @@ impl AppState {
                 let chunks = split_by_width(&reasoning, self.chat_width().saturating_sub(2));
 
                 for chunk in chunks {
-                    content_lines
-                        .push(Line::from(vec!["┃ ".fg(MIA), chunk.dark_gray().italic()]));
+                    content_lines.push(Line::from(vec!["┃ ".fg(MIA), chunk.dark_gray().italic()]));
                 }
             } else {
                 header_lines[0].push_span(" Thinking...".dark_gray().italic());

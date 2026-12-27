@@ -351,7 +351,7 @@ impl ModelPickerState {
         if self.column == column {
             Style::default().blue().reversed()
         } else {
-            Style::default().reversed()
+            Style::reset().reversed()
         }
     }
 
@@ -701,6 +701,7 @@ fn get_model_list_item(model: &Model, width: u16, current: bool, favourite: bool
     let marker = if current { "● " } else { "  " }.green();
     let star = if favourite { "★ " } else { "  " }.yellow();
 
+    let vision = if model.vision_capable { "󰈈 " } else { "  " }.cyan();
     let pricing = if let Some(pricing) = &model.pricing {
         let style = |price: f64| match price {
             1.0.. => Style::default().red(),
@@ -717,7 +718,7 @@ fn get_model_list_item(model: &Model, width: u16, current: bool, favourite: bool
     };
 
     // Shorten long names so that the pricing stays on screen
-    let room = (width as usize).saturating_sub(marker.width() + star.width() + pricing.width() + 1);
+    let room = (width as usize).saturating_sub(marker.width() + star.width() + vision.width() +  pricing.width() + 1);
     let mut name = Span::from(model.name.as_str());
     if name.width() > room {
         let mut short = model.name.to_string();
@@ -733,7 +734,7 @@ fn get_model_list_item(model: &Model, width: u16, current: bool, favourite: bool
             .saturating_sub(marker.width() + star.width() + name.width() + pricing.width()),
     );
 
-    let mut spans = vec![marker, star, name, gap.into()];
+    let mut spans = vec![marker, star, vision, name, gap.into()];
     spans.extend(pricing.spans);
     ListItem::new(Line::from(spans))
 }
