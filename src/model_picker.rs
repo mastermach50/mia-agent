@@ -1,9 +1,16 @@
-use std::{fs, io::ErrorKind, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    fs,
+    io::{ErrorKind, stdout},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, Result};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
-    DefaultTerminal, Frame,
+    DefaultTerminal, Frame, Terminal,
+    backend::CrosstermBackend,
     layout::{Constraint, Layout, Rect},
     style::{Style, Styled, Stylize},
     text::{Line, Span},
@@ -15,17 +22,27 @@ use toml_edit::value;
 use crate::{
     config::AppConfig,
     providers::{Model, Provider, ProviderRegistry},
+    tui,
 };
 
-pub async fn model_picker() -> Result<()> {
+pub async fn model_picker(already_init: bool) -> Result<()> {
     let mut state = ModelPickerState::new()?;
     anyhow::ensure!(!state.providers.is_empty(), "No providers registered");
 
-    // Restore the terminal before propagating any error from the loop
-    let mut terminal = ratatui::init();
-    let result = state.run(&mut terminal);
-    ratatui::restore();
-    result?;
+    let mut terminal = if already_init {
+        Terminal::new(CrosstermBackend::new(stdout()))?
+    } else {
+        ratatui::init()
+    };
+
+    terminal.clear()?;
+    state.run(&mut terminal)?;
+
+    if already_init {
+        terminal.draw(tui::splash_screen::draw_splash_screen)?;
+    } else {
+        ratatui::restore();
+    }
 
     if state.completed_selection {
         println!("Selected Model");
@@ -78,9 +95,9 @@ impl Favourites {
     }
 
     fn contains(&self, provider_id: &str, model_id: &str) -> bool {
-        self.entries.iter().any(|entry| {
-            entry.split_once('/') == Some((provider_id, model_id))
-        })
+        self.entries
+            .iter()
+            .any(|entry| entry.split_once('/') == Some((provider_id, model_id)))
     }
 
     fn toggle(&mut self, provider_id: &str, model_id: &str) -> Result<()> {
@@ -123,7 +140,9 @@ impl ProviderDataItem {
             .enumerate()
             .filter(|(_, m)| {
                 let haystack = format!("{} {}", m.name, m.id).to_lowercase();
-                filter.split_whitespace().all(|word| haystack.contains(word))
+                filter
+                    .split_whitespace()
+                    .all(|word| haystack.contains(word))
             })
             .map(|(i, _)| i)
             .collect();
@@ -268,9 +287,9 @@ impl ModelPickerState {
                     // Start on the configured model if it is in this list
                     let current = (provider_id == self.current_provider)
                         .then(|| {
-                            item.matching(filter, &self.favourites).iter().position(|&i| {
-                                item.models[i].id.to_string() == self.current_model
-                            })
+                            item.matching(filter, &self.favourites)
+                                .iter()
+                                .position(|&i| item.models[i].id.to_string() == self.current_model)
                         })
                         .flatten();
                     item.model_list_state =
@@ -400,8 +419,7 @@ impl ModelPickerState {
                 .iter()
                 .map(|&i| {
                     let model = &item.models[i];
-                    let current =
-                        is_current_provider && model.id.to_string() == self.current_model;
+                    let current = is_current_provider && model.id.to_string() == self.current_model;
                     // One column is taken by the right border
                     let favourite = self
                         .favourites
@@ -498,7 +516,9 @@ impl ModelPickerState {
                 }
             }
             Column::Models => {
-                let len = self.providers[idx].matching(&self.filter, &self.favourites).len();
+                let len = self.providers[idx]
+                    .matching(&self.filter, &self.favourites)
+                    .len();
                 step(&mut self.providers[idx].model_list_state, len);
             }
             Column::Reasoning => {
@@ -515,10 +535,11 @@ impl ModelPickerState {
         }
         let idx = self.provider_index();
         let item = &mut self.providers[idx];
-        let highlighted = item
-            .model_list_state
-            .selected()
-            .and_then(|row| item.matching(&self.filter, &self.favourites).get(row).copied());
+        let highlighted = item.model_list_state.selected().and_then(|row| {
+            item.matching(&self.filter, &self.favourites)
+                .get(row)
+                .copied()
+        });
         item.model_list_state = ListState::default().with_selected(highlighted.or(Some(0)));
         self.filter.clear();
     }
@@ -557,11 +578,11 @@ impl ModelPickerState {
         }
         let idx = self.provider_index();
         let item = &mut self.providers[idx];
-        let Some(model) = item
-            .model_list_state
-            .selected()
-            .and_then(|row| item.matching(&self.filter, &self.favourites).get(row).copied())
-        else {
+        let Some(model) = item.model_list_state.selected().and_then(|row| {
+            item.matching(&self.filter, &self.favourites)
+                .get(row)
+                .copied()
+        }) else {
             return Ok(());
         };
 
@@ -630,10 +651,14 @@ impl ModelPickerState {
             KeyCode::Char('l') if ctrl => self.redraw = true,
             KeyCode::Char('u') if ctrl => self.clear_filter(),
             KeyCode::Char('f') if alt => self.toggle_favourite()?,
-            KeyCode::Char(c) if !ctrl && !alt && self.column != Column::Reasoning => self.edit_filter(|f| f.push(c)),
-            KeyCode::Backspace if !self.filter.is_empty() && self.column != Column::Reasoning => self.edit_filter(|f| {
-                f.pop();
-            }),
+            KeyCode::Char(c) if !ctrl && !alt && self.column != Column::Reasoning => {
+                self.edit_filter(|f| f.push(c))
+            }
+            KeyCode::Backspace if !self.filter.is_empty() && self.column != Column::Reasoning => {
+                self.edit_filter(|f| {
+                    f.pop();
+                })
+            }
             KeyCode::Up => self.move_selection(-1),
             KeyCode::Down => self.move_selection(1),
             KeyCode::PageUp => self.move_selection(-page),
@@ -704,7 +729,8 @@ fn get_model_list_item(model: &Model, width: u16, current: bool, favourite: bool
     }
 
     let gap = " ".repeat(
-        (width as usize).saturating_sub(marker.width() + star.width() + name.width() + pricing.width()),
+        (width as usize)
+            .saturating_sub(marker.width() + star.width() + name.width() + pricing.width()),
     );
 
     let mut spans = vec![marker, star, name, gap.into()];

@@ -4,14 +4,20 @@ use anyhow::{Context, Result};
 use ratatui_textarea::TextArea;
 use toml_edit::value;
 
-use crate::{config::AppConfig, providers::Role, tui::AppState};
+use crate::{
+    config::AppConfig,
+    model_picker,
+    providers::{ProviderRegistry, Role},
+    tui::AppState,
+};
 
-const COMMANDS: [(&str, &str); 9] = [
+const COMMANDS: [(&str, &str); 10] = [
     ("new", "Start a new session"),
     ("delete", "Delete the current session"),
     ("reasoning", "Toggle reasoning display"),
     ("tooloutput", "Toggle tool output display"),
     ("copylast", "Copy the last message from the agent"),
+    ("model", "Change the model being used"),
     ("redraw", "Redraw the TUI"),
     ("clear", "Clear the tui history"),
     ("yolo", "Toggle yolo mode"),
@@ -35,7 +41,7 @@ pub fn is_command(input: &TextArea<'static>) -> Option<&'static str> {
     }
 }
 
-pub fn execute_command(state: &mut AppState, command: &str) -> Result<()> {
+pub async fn execute_command(state: &mut AppState, command: &str) -> Result<()> {
     match command {
         "new" => {
             state.reset_tui()?;
@@ -84,6 +90,18 @@ pub fn execute_command(state: &mut AppState, command: &str) -> Result<()> {
             } else {
                 state.send_harness_message("No previous agent message found")?;
             }
+        }
+        "model" => {
+            model_picker::model_picker(true).await?;
+            AppConfig::reload()?;
+            if let Ok(model) = ProviderRegistry::current()
+                .model(&AppConfig::config().model.name)
+                .await
+                && let Some(model) = model
+            {
+                state.model = model;
+            }
+            state.redraw = true;
         }
         "redraw" => {
             state.redraw = true;

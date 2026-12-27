@@ -198,10 +198,14 @@ impl AppConfig {
             .context("Failed to assemble configuration sources");
 
         let app_config: AppConfig = config_builder?.try_deserialize()?;
-        Self::validate_config(app_config.clone())?;
         debug!("Loaded and cached config");
 
         Ok(app_config)
+    }
+
+    pub fn reload() -> Result<()> {
+        *APP_CONFIG_CACHE.write().unwrap() = Self::load()?;
+        Ok(())
     }
 
     /// Get the app config
@@ -210,7 +214,9 @@ impl AppConfig {
     }
 
     /// Validate the app config
-    fn validate_config(config: AppConfig) -> Result<()> {
+    pub fn validate_config() -> Result<()> {
+        let config = Self::config();
+
         // Validate provider and check if api key is present
         let provider_id = config.model.provider.clone();
         if provider_id.is_empty() {

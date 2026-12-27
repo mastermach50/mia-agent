@@ -35,7 +35,7 @@ use crate::{
 mod commands;
 mod logo;
 mod shell_highlight;
-mod splash_screen;
+pub(crate) mod splash_screen;
 mod statusbar;
 mod tui_history;
 mod colors;
@@ -126,7 +126,7 @@ pub async fn run(start_type: StartType) -> Result<()> {
 
     while !state.exit {
         state.handle_agent_events()?;
-        state.handle_input_events()?;
+        state.handle_input_events().await?;
 
         if state.redraw {
             terminal.clear()?;
@@ -331,7 +331,7 @@ impl AppState {
         lines.clamp(1, cap)
     }
 
-    fn submit(&mut self) -> Result<()> {
+    async fn submit(&mut self) -> Result<()> {
         if self.input.is_empty() {
             self.tui_history.reset_navigation();
             return Ok(());
@@ -341,7 +341,7 @@ impl AppState {
 
         if let Some(command) = commands::is_command(&self.input) {
             self.tui_history.add(&content)?;
-            commands::execute_command(self, command)?;
+            commands::execute_command(self, command).await?;
             self.input.clear();
             self.input.set_style(Style::default());
             return Ok(());
@@ -919,7 +919,7 @@ impl AppState {
         Ok(())
     }
 
-    fn handle_input_events(&mut self) -> Result<()> {
+    async fn handle_input_events(&mut self) -> Result<()> {
         let timeout = Duration::from_millis(10);
         if event::poll(timeout)? {
             match event::read()? {
@@ -986,7 +986,7 @@ impl AppState {
                         _ if permission_pending => {}
 
                         // Input
-                        (KeyModifiers::NONE, KeyCode::Enter) => self.submit()?,
+                        (KeyModifiers::NONE, KeyCode::Enter) => self.submit().await?,
                         (KeyModifiers::SHIFT | KeyModifiers::ALT, KeyCode::Enter) => {
                             self.input.insert_newline()
                         }

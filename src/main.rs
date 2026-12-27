@@ -83,7 +83,7 @@ async fn main() -> Result<()> {
             }
         },
         cli::SubCommands::Model => {
-            model_picker::model_picker().await?;
+            model_picker::model_picker(false).await?;
         }
 
         // Some(cli::SubCommands::Model { sub_command }) => match sub_command {
@@ -186,6 +186,7 @@ async fn main() -> Result<()> {
             }
         }
         cli::SubCommands::Tui { new, resume } => {
+            AppConfig::validate_config()?;
             info!("Starting TUI...");
             if new {
                 tui::run(tui::StartType::New).await?;
