@@ -23,7 +23,6 @@
 
 # Long Term
 - Graceful error handling in API calls
-- Setup custom colors
 - Add skills support
 - Add python based tools
 - Git style diffs

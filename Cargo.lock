@@ -5359,7 +5359,7 @@ dependencies = [
 
 [[package]]
 name = "mia-agent"
-version = "0.3.0"
+version = "0.3.0-rc1"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
