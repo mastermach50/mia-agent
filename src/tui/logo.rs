@@ -9,7 +9,7 @@ pub fn get_logo(state: &AppState) -> Vec<Line<'static>> {
     let provider = ProviderRegistry::current();
     let config = AppConfig::config();
     let provider_name = provider.name();
-    let model_name = config.model.name;
+    let model_name = config.model.id;
     let reasoning = config.model.reasoning;
     
     let context = if state.model.context != 0 {

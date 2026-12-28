@@ -168,7 +168,7 @@ impl Session {
         };
 
         let aux_id = self.get_auxillary_session_id();
-        let model = AppConfig::config().model.name.clone();
+        let model = AppConfig::config().model.id.clone();
 
         tokio::spawn(async move {
             let history = History {

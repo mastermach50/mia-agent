@@ -47,7 +47,7 @@ pub async fn model_picker(already_init: bool) -> Result<()> {
     if state.completed_selection {
         println!("Selected Model");
         println!("Provider  : {}", AppConfig::config().model.provider);
-        println!("Model     : {}", AppConfig::config().model.name);
+        println!("Model     : {}", AppConfig::config().model.id);
         println!("Reasoning : {}", AppConfig::config().model.reasoning);
     } else {
         println!("Model not updated");
@@ -200,7 +200,7 @@ impl ModelPickerState {
         let favourites = Favourites::load(AppConfig::tree().favourite_models_file.clone())?;
 
         let current_provider = AppConfig::config().model.provider.to_string();
-        let current_model = AppConfig::config().model.name.to_string();
+        let current_model = AppConfig::config().model.id.to_string();
 
         // Start on the configured provider
         let start = providers
@@ -620,7 +620,7 @@ impl ModelPickerState {
         if item.available.is_ok() {
             AppConfig::edit_exact(|doc| {
                 doc["model"]["provider"] = value(item.provider.id());
-                doc["model"]["name"] = value(&model.id);
+                doc["model"]["id"] = value(&model.id);
                 if let Some(level) = level {
                     doc["model"]["reasoning"] = value(level.as_str());
                 }

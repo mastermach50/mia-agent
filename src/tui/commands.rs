@@ -96,7 +96,7 @@ pub async fn execute_command(state: &mut AppState, command: &str) -> Result<()> 
             model_picker::model_picker(true).await?;
             AppConfig::reload()?;
             if let Ok(model) = ProviderRegistry::current()
-                .model(&AppConfig::config().model.name)
+                .model(&AppConfig::config().model.id)
                 .await
                 && let Some(model) = model
             {

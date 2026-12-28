@@ -237,7 +237,7 @@ pub async fn chat_completion(
 
     let message = Message {
         role: Role::Assistant,
-        model: response_model.or_else(|| Some(AppConfig::config().model.name)),
+        model: response_model.or_else(|| Some(AppConfig::config().model.id)),
         reasoning: (!full_reasoning.is_empty()).then_some(full_reasoning),
         content: (!full_content.is_empty()).then_some(full_content),
         images: Vec::new(),

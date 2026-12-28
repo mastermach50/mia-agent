@@ -28,7 +28,7 @@ pub struct AppConfig {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ModelConfig {
     pub provider: String,
-    pub name: String,
+    pub id: String,
     pub reasoning: String,
 }
 
@@ -36,7 +36,7 @@ impl Default for ModelConfig {
     fn default() -> Self {
         Self {
             provider: "".to_string(),
-            name: "".to_string(),
+            id: "".to_string(),
             reasoning: "".to_string(),
         }
     }
@@ -228,13 +228,13 @@ impl AppConfig {
         }
         ProviderRegistry::validate(&provider_id).map_err(anyhow::Error::msg)?;
 
-        if config.model.name.is_empty() {
+        if config.model.id.is_empty() {
             bail!("No model set");
         }
 
         // Resolve the configured model and cache its details
         let model = ProviderRegistry::current()
-            .model(&config.model.name)
+            .model(&config.model.id)
             .await
             .context("Failed to fetch model details")?
             .context("Could not find specified model")?;

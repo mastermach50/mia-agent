@@ -124,7 +124,7 @@ pub fn create_bottom_statusbar(state: &AppState) -> Block<'static> {
     statusbar = statusbar.title(vec![mode, " ".into(), cwd, " ".into(), agents_md]);
 
     let provider = AppConfig::config().model.provider;
-    let model = AppConfig::config().model.name;
+    let model = AppConfig::config().model.id;
     let reasoning = AppConfig::config().model.reasoning;
     statusbar = statusbar
         .title(Line::from(format!("{provider}/{model}:{reasoning}").fg(YELLOW)).right_aligned());

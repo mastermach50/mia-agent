@@ -35,7 +35,7 @@ pub fn get_system_prompt() -> Result<String> {
         .mia_dir
         .into_string()
         .expect("Failed to get config folder path");
-    let model_name = AppConfig::config().model.name.clone();
+    let model_name = AppConfig::config().model.id.clone();
     system_prompt.push_str(&indoc::formatdoc! {"
     # Agent Runtime Information
     - Harness: mia-agent (https://github.com/mastermach50/mia-agent)
