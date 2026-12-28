@@ -22,7 +22,12 @@ use crate::agent_tools::PermissionClass;
 use crate::config::AppConfig;
 
 pub mod bootleg_claude;
+mod cloudflare;
+mod google_ai_studio;
+mod groq;
 mod llamacpp;
+mod mistral;
+mod nvidia_nim;
 mod openai_compat;
 mod openrouter;
 
@@ -355,6 +360,8 @@ impl History {
             .update(|m| {
                 m.usage = None;
                 m.time = None;
+                m.model = None;
+                m.cost = None;
             })
             .into_iter()
             .map(|mut message| {
@@ -505,6 +512,11 @@ impl ProviderRegistry {
         Self::register(&mut registry, llamacpp::LlamaCpp);
         Self::register(&mut registry, openrouter::OpenRouter);
         Self::register(&mut registry, bootleg_claude::BootlegClaude);
+        Self::register(&mut registry, mistral::Mistral);
+        Self::register(&mut registry, google_ai_studio::Gemini);
+        Self::register(&mut registry, nvidia_nim::NvidiaNim);
+        Self::register(&mut registry, cloudflare::Cloudflare);
+        Self::register(&mut registry, groq::Groq);
 
         assert!(
             REGISTRY.set(registry).is_ok(),

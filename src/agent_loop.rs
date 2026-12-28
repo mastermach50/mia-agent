@@ -15,8 +15,8 @@ use crate::agent_tools::{
 };
 use crate::config::AppConfig;
 use crate::providers::{
-    Completion, History, Message, MessageImage, MessageTime, PartialMessage, ProviderRegistry, Role,
-    Status,
+    Completion, History, Message, MessageImage, MessageTime, PartialMessage, ProviderRegistry,
+    Role, Status,
 };
 
 /// A handle to the agent's thread.
@@ -91,13 +91,19 @@ impl AgentHandle {
 
     /// Drain all queued prompts in FIFO order.
     pub fn drain_queued_messages(&self) -> Vec<Message> {
-        let mut queue = self.queued_prompts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut queue = self
+            .queued_prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         queue.drain(..).collect()
     }
 
     /// Discard all queued prompts.
     pub fn clear_queued_prompts(&self) {
-        let mut queue = self.queued_prompts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut queue = self
+            .queued_prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         queue.clear();
     }
 
@@ -235,6 +241,15 @@ pub async fn run_agent(
     // Make history mutable
     let mut history = history;
 
+    // Helper macro to handle formatting sending and storing harness messages
+    macro_rules! harness_message {
+        ($($arg:tt)*) => {{
+            let msg = format!($($arg)*);
+            handle.harness_msg(&msg);
+            history.add_message(Message::new_harness_message(msg));
+        }};
+    }
+
     // Limit how many turns can happen per second for better readablility
     let mut interval = interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -259,13 +274,11 @@ pub async fn run_agent(
                 || iterations == 3
                 || iterations == AppConfig::config().agent.max_iterations)
         {
-            let hmsg = format!(
+            harness_message!(
                 "🔁 Iteration {}/{}",
                 iterations,
                 AppConfig::config().agent.max_iterations
             );
-            handle.harness_msg(&hmsg);
-            history.add_message(Message::new_harness_message(hmsg));
         }
 
         // Completion calling happens within a retry loop
@@ -295,9 +308,7 @@ pub async fn run_agent(
                         break 'retry_loop;
                     }
                     Completion::Cancelled => {
-                        handle.harness_msg("Assistant turn cancelled.");
-                        history
-                            .add_message(Message::new_harness_message("Assistant turn cancelled."));
+                        harness_message!("Assistant turn cancelled.");
                         handle.assistant_status_update(Status::Empty);
                         break 'agent_iteration;
                     }
@@ -305,22 +316,26 @@ pub async fn run_agent(
                         let exp_delay = 5 * 2_u64.saturating_pow(tries);
                         let capped_delay = exp_delay.min(60);
                         let wait_time = rand::random_range(1..=capped_delay);
-                        let hmsg = format!("Rate limited, retrying in {wait_time}s ({tries}/10)");
-                        handle.harness_msg(&hmsg);
-                        history.add_message(Message::new_harness_message(hmsg));
+                        harness_message!("Rate limited, retrying in {wait_time}s ({tries}/10)");
                         for to_wait in (1..=wait_time).rev() {
                             handle.assistant_status_update(Status::WaitingOutRateLimit(
                                 to_wait, tries, MAX_TRIES,
                             ));
-                            sleep(Duration::from_secs(1)).await;
+                            tokio::select! {
+                                _ = sleep(Duration::from_secs(1)) => {
+                                    continue 'retry_loop;
+                                },
+                                _ = handle.cancel.cancelled() => {
+                                    harness_message!("Assistant turn cancelled rate limit waiting.");
+                                    handle.assistant_status_update(Status::Empty);
+                                    break 'agent_iteration;
+                                }
+                            };
                         }
-                        continue 'retry_loop;
                     }
                 },
                 Err(err) => {
-                    let hmsg = format!("Assistant returned error:\n\t{err}");
-                    handle.harness_msg(&hmsg);
-                    history.add_message(Message::new_harness_message(hmsg));
+                    harness_message!("Assistant returned error:\n\t{err}");
                     handle.assistant_status_update(Status::Empty);
                     break 'agent_iteration;
                 }
@@ -328,10 +343,7 @@ pub async fn run_agent(
         }
 
         let Some(assistant_msg) = assistant_msg_mut else {
-            handle.harness_msg("Exhausted all retries due to rate limits.");
-            history.add_message(Message::new_harness_message(
-                "Exhausted all retries due to rate limits.",
-            ));
+            harness_message!("Exhausted all retries due to rate limits.");
             handle.assistant_status_update(Status::Empty);
             break 'agent_iteration;
         };
@@ -394,10 +406,7 @@ pub async fn run_agent(
                         handle.tool_response_msg(&tool_call_cancelled_message);
                         history.add_message(tool_call_cancelled_message);
 
-                        handle.harness_msg("Assistant turn cancelled during tool call.");
-                        history.add_message(Message::new_harness_message(
-                            "Assistant turn cancelled during tool call.",
-                        ));
+                        harness_message!("Assistant turn cancelled during tool call.");
                         handle.assistant_status_update(Status::Empty);
                         break 'agent_iteration;
                     }
@@ -419,10 +428,8 @@ pub async fn run_agent(
 
                 if matches!(&status, ToolStatus::Success) && !tool_images.is_empty() {
                     pending_images.extend(tool_images);
-                    attachment_notes.push(format!(
-                        "`{tool_name}` (tool call id `{}`)",
-                        tool_call.id
-                    ));
+                    attachment_notes
+                        .push(format!("`{tool_name}` (tool call id `{}`)", tool_call.id));
                 }
             }
             // Inject attached images as a single message after all tool
