@@ -2,8 +2,8 @@
 - Mouse selection
 - Command completion
 - Make output of each tool call appear right after its message
+- Implement short messages
 ## Bug
-- Short messages won't have duration display
 - TPS measurements are wrong if there is some waiting either for http or permission
 
 # Short Term
