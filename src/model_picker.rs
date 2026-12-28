@@ -13,7 +13,7 @@ use ratatui::{
     backend::CrosstermBackend,
     layout::{Constraint, Layout, Rect},
     style::{Style, Styled, Stylize},
-    text::{Line, Span},
+    text::{Line, Span, ToSpan},
     widgets::{Block, Borders, List, ListItem, ListState},
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -22,7 +22,7 @@ use toml_edit::value;
 use crate::{
     config::AppConfig,
     providers::{Model, Provider, ProviderRegistry},
-    tui,
+    tui::{self, split_by_width},
 };
 
 pub async fn model_picker(already_init: bool) -> Result<()> {
@@ -404,11 +404,16 @@ impl ModelPickerState {
             (_, FetchStatus::NotFetched | FetchStatus::Fetching) => {
                 message("Fetching models...".italic().into())
             }
-            (_, FetchStatus::Failed(e)) => vec![
-                ListItem::new("Failed to fetch models".red()),
-                ListItem::new(e.clone().red()),
-                ListItem::new("Press Ctrl+R to retry".dim()),
-            ],
+            (_, FetchStatus::Failed(e)) => {
+                let mut lines = vec![ListItem::new("Failed to fetch models".red())];
+                lines.extend(
+                    split_by_width(e, (area.width - 1) as usize)
+                        .iter()
+                        .map(|e| ListItem::new(e.to_owned().red())),
+                );
+                lines.push(ListItem::new("Press Ctrl+R to retry".dim()));
+                lines
+            }
             (_, FetchStatus::Fetched) if item.models.is_empty() => {
                 message("No models found".italic().into())
             }
@@ -698,10 +703,11 @@ impl ModelPickerState {
 }
 
 fn get_model_list_item(model: &Model, width: u16, current: bool, favourite: bool) -> ListItem<'_> {
-    let marker = if current { "● " } else { "  " }.green();
+    let marker: Span = if current { "● " } else { "  " }.green();
     let star = if favourite { "★ " } else { "  " }.yellow();
 
     let vision = if model.vision_capable { "󰈈 " } else { "  " }.cyan();
+    let context = (format_compact(model.context) + " ").magenta();
     let pricing = if let Some(pricing) = &model.pricing {
         let style = |price: f64| match price {
             1.0.. => Style::default().red(),
@@ -712,13 +718,15 @@ fn get_model_list_item(model: &Model, width: u16, current: bool, favourite: bool
             .set_style(style(pricing.input_mtok().as_f64()));
         let output = format!("↓{:.3}", pricing.output_mtok().round_dp(3))
             .set_style(style(pricing.output_mtok().as_f64()));
-        Line::from(vec![input, "/".into(), output])
+        let pad = 14usize.saturating_sub(input.width() + output.width());
+        Line::from(vec![" ".repeat(pad).into(), input, "/".into(), output])
     } else {
         Line::default()
     };
 
     // Shorten long names so that the pricing stays on screen
-    let room = (width as usize).saturating_sub(marker.width() + star.width() + vision.width() +  pricing.width() + 1);
+    let room = (width as usize)
+        .saturating_sub(marker.width() + star.width() + vision.width() + pricing.width() + 1);
     let mut name = Span::from(model.name.as_str());
     if name.width() > room {
         let mut short = model.name.to_string();
@@ -729,12 +737,36 @@ fn get_model_list_item(model: &Model, width: u16, current: bool, favourite: bool
         name = Span::from(short);
     }
 
-    let gap = " ".repeat(
-        (width as usize)
-            .saturating_sub(marker.width() + star.width() + name.width() + pricing.width()),
-    );
+    let gap = " ".repeat((width as usize).saturating_sub(
+        marker.width()
+            + star.width()
+            + vision.width()
+            + name.width()
+            + context.width()
+            + pricing.width(),
+    ));
 
-    let mut spans = vec![marker, star, vision, name, gap.into()];
+    let mut spans = vec![marker, star, vision, name, gap.into(), context];
     spans.extend(pricing.spans);
     ListItem::new(Line::from(spans))
+}
+
+pub fn format_compact(n: u64) -> String {
+    const UNITS: &[&str] = &["", "K", "M", "B", "T"];
+    const BASE: f64 = 1000.0;
+
+    let mut value = n as f64;
+    let mut unit = 0;
+
+    while value >= BASE && unit < UNITS.len() - 1 {
+        value /= BASE;
+        unit += 1;
+    }
+
+    let rounded = value.round();
+    if rounded >= BASE && unit < UNITS.len() - 1 {
+        return format!("1{}", UNITS[unit + 1]);
+    }
+
+    format!("{rounded:.0}{}", UNITS[unit])
 }

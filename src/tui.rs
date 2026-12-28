@@ -1153,7 +1153,7 @@ impl AppState {
     }
 }
 
-fn split_by_width(content: &str, width: usize) -> Vec<String> {
+pub fn split_by_width(content: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let content = content.replace('\r', "").replace('\t', "    ");
 
