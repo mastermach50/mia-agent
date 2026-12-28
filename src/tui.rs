@@ -67,8 +67,9 @@ pub enum StartType {
     Resume(String),
 }
 
-pub async fn run(start_type: StartType) -> Result<()> {
+pub async fn run(start_type: StartType, no_tools: bool) -> Result<()> {
     let mut state = AppState::new()?;
+    state.no_tools = no_tools;
 
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture)
@@ -167,6 +168,8 @@ struct AppState {
     exit: bool,
     redraw: bool,
 
+    no_tools: bool,
+
     /// (width, height)
     term_size: (u16, u16),
 
@@ -219,6 +222,7 @@ impl AppState {
         Ok(Self {
             exit: false,
             redraw: false,
+            no_tools: false,
             term_size,
             plan_mode: false,
             session: Session::default(),
@@ -312,7 +316,12 @@ impl AppState {
                 PastedItem::Text(text) => format!("[󰊄 {} lines] ", text.lines().count()).fg(PURPLE),
                 PastedItem::Image(image) => {
                     let approx_bytes = (image.data_base64.len() as u64) * 3 / 4;
-                    format!("[  {}, {:.1} KB] ", image.mime, approx_bytes as f64 / 1024.0).fg(PURPLE)
+                    format!(
+                        "[  {}, {:.1} KB] ",
+                        image.mime,
+                        approx_bytes as f64 / 1024.0
+                    )
+                    .fg(PURPLE)
                 }
             })
             .collect::<Line<'static>>();
@@ -455,11 +464,15 @@ impl AppState {
         let history = self.session.history.clone();
         let session_id = self.session.get_extended_session_id();
         let stream = AppConfig::config().tui.streaming;
-        let tools: &'static [PermissionClass] = if self.plan_mode {
-            // Plan mode only allows read-only tools in the schema
-            &[PermissionClass::ReadOnly]
+        let tools: &'static [PermissionClass] = if self.no_tools {
+            &[]
         } else {
-            PermissionClass::ALL
+            if self.plan_mode {
+                // Plan mode only allows read-only tools in the schema
+                &[PermissionClass::ReadOnly]
+            } else {
+                PermissionClass::ALL
+            }
         };
         let handle = self.agent_handle.clone();
         let tx = handle.tx.clone();

@@ -13,7 +13,7 @@ use ratatui::{
     backend::CrosstermBackend,
     layout::{Constraint, Layout, Rect},
     style::{Style, Styled, Stylize},
-    text::{Line, Span, ToSpan},
+    text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState},
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};

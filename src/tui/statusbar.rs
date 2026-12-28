@@ -103,10 +103,14 @@ pub fn create_bottom_statusbar(state: &AppState) -> Block<'static> {
         .border_type(BorderType::Thick)
         .borders(Borders::TOP);
 
-    let mode = if state.plan_mode {
-        " Plan ".black().bold().bg(BLUE)
+    let mode = if state.no_tools {
+        " No Tools ".reversed()
     } else {
-        " Build ".black().bold().bg(YELLOW)
+        if state.plan_mode {
+            " Plan ".black().bold().bg(BLUE)
+        } else {
+            " Build ".black().bold().bg(YELLOW)
+        }
     };
 
     let cwd = std::env::current_dir()

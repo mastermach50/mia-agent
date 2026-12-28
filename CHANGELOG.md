@@ -1,3 +1,7 @@
+## v0.3.0
+### Breaking Changes
+- Renamed model.name to model.id in config.
+
 ## v0.2.4
 ### Added
 - New provider __Nvidia NIM__.

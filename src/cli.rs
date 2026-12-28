@@ -54,9 +54,9 @@ pub enum SubCommands {
         #[arg(short, long)]
         resume: Option<String>,
 
-        // /// Start with no tools
-        // #[arg(short, long)]
-        // no_tools: bool,
+        /// Start with no tools
+        #[arg(long)]
+        no_tools: bool,
     },
     // /// Run the gpui based GUI
     // Gui {

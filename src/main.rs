@@ -186,15 +186,15 @@ async fn main() -> Result<()> {
                 );
             }
         }
-        cli::SubCommands::Tui { new, resume } => {
+        cli::SubCommands::Tui { new, resume, no_tools} => {
             AppConfig::validate_config().await?;
             info!("Starting TUI...");
             if new {
-                tui::run(tui::StartType::New).await?;
+                tui::run(tui::StartType::New, no_tools).await?;
             } else if let Some(id) = resume {
-                tui::run(tui::StartType::Resume(id)).await?;
+                tui::run(tui::StartType::Resume(id), no_tools).await?;
             } else {
-                tui::run(tui::StartType::Last).await?;
+                tui::run(tui::StartType::Last, no_tools).await?;
             }
         } // cli::SubCommands::Gui { new } => {
           //     info!("Starting GUI...");
