@@ -30,7 +30,7 @@ pub struct AgentHandle {
     ///
     /// These are drained by `run_agent` and injected into the running turn's
     /// history as user messages instead of starting a new turn.
-    queued_prompts: Arc<Mutex<VecDeque<String>>>,
+    queued_prompts: Arc<Mutex<VecDeque<Message>>>,
 }
 
 pub struct PermissionRequest {
@@ -80,17 +80,17 @@ impl AgentHandle {
     /// The queued prompt does not start a new turn. `run_agent` drains the
     /// queue at the next safe point and appends the prompt to the running
     /// turn's history as a user message.
-    pub fn queue_prompt(&self, prompt: impl Into<String>) {
+    pub fn queue_message(&self, message: Message) {
         self.queued_prompts
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push_back(prompt.into());
+            .push_back(message);
 
         trace!("Prompt queued");
     }
 
     /// Drain all queued prompts in FIFO order.
-    pub fn drain_queued_prompts(&self) -> Vec<String> {
+    pub fn drain_queued_messages(&self) -> Vec<Message> {
         let mut queue = self.queued_prompts.lock().unwrap_or_else(|e| e.into_inner());
         queue.drain(..).collect()
     }
@@ -206,13 +206,12 @@ const MAX_TRIES: u32 = 10;
 ///
 /// Returns `true` if at least one prompt was injected.
 fn inject_queued_prompts(handle: &AgentHandle, history: &mut History) -> bool {
-    let queued = handle.drain_queued_prompts();
+    let queued = handle.drain_queued_messages();
     if queued.is_empty() {
         return false;
     }
 
-    for prompt in queued {
-        let msg = Message::new_user_message(prompt);
+    for msg in queued {
         handle.user_msg(&msg);
         history.add_message(msg);
     }

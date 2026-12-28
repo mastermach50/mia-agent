@@ -11,3 +11,4 @@ pub const RED: Color = Color::from_u32(0xf8604b);
 pub const GREEN: Color = Color::from_u32(0x8ee18b);
 pub const BLUE: Color = Color::from_u32(0x5fb4f6);
 pub const YELLOW: Color = Color::from_u32(0xf2d797);
+pub const PURPLE: Color = Color::from_u32(0xc479dc);

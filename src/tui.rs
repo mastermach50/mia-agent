@@ -1,10 +1,12 @@
 use std::{
     borrow::Cow,
+    io::Cursor,
     time::{Duration, Instant},
 };
 
 use ansi_to_tui::IntoText;
 use anyhow::{Context, Result, bail};
+use arboard::Clipboard;
 use chrono::Local;
 use crossterm::{
     event::{
@@ -15,6 +17,7 @@ use crossterm::{
     execute,
     terminal::supports_keyboard_enhancement,
 };
+use image::{ImageBuffer, ImageFormat, Rgba};
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -36,11 +39,11 @@ use crate::{
     agent_loop::{AgentEvent, AgentHandle, PermissionRequest},
     agent_tools::{PermissionClass, PermissionPromptContentType, ToolRegistry},
     config::AppConfig,
-    providers::{Message, MessageTime, Model, ProviderRegistry, Role, Status},
+    providers::{Message, MessageImage, MessageTime, Model, ProviderRegistry, Role, Status},
     sessions::Session,
     system_prompt::tui_system_prompt,
     tui::{
-        colors::{BLUE, GREEN, HARNESS, MIA, RED, USER, YELLOW},
+        colors::{BLUE, GREEN, HARNESS, MIA, PURPLE, RED, USER, YELLOW},
         logo::get_logo,
         splash_screen::draw_splash_screen,
         statusbar::{SPINNER_FRAMES, create_bottom_statusbar, create_top_statusbar},
@@ -155,6 +158,11 @@ pub async fn run(start_type: StartType) -> Result<()> {
     Ok(())
 }
 
+enum PastedItem {
+    Text(String),
+    Image(MessageImage),
+}
+
 struct AppState {
     exit: bool,
     redraw: bool,
@@ -189,6 +197,7 @@ struct AppState {
 
     status: Status,
     spinner_idx: usize,
+    pastebar: Vec<PastedItem>,
     input: TextArea<'static>,
     tui_history: tui_history::TuiHistory,
 
@@ -234,6 +243,7 @@ impl AppState {
             agent_turn_start_time: None,
             status: Status::Empty,
             spinner_idx: 0,
+            pastebar: Vec::new(),
             input,
             tui_history: history,
             yolo: false,
@@ -245,10 +255,11 @@ impl AppState {
 
         let chunks = Layout::default()
             .constraints([
-                Constraint::Min(3),                             // Chat
-                Constraint::Length(1),                          // Statusbar Top
-                Constraint::Length(self.input_height() as u16), // Input
-                Constraint::Length(1),                          // Statusbar Bottom
+                Constraint::Min(3),                                // Chat
+                Constraint::Length(1),                             // Statusbar Top
+                Constraint::Length(self.pastebar_height() as u16), // Pastebar
+                Constraint::Length(self.input_height() as u16),    // Input
+                Constraint::Length(1),                             // Statusbar Bottom
             ])
             .split(area);
 
@@ -261,8 +272,9 @@ impl AppState {
         let scrollbar_area = chat_chunks[1];
 
         let top_statusbar_area = chunks[1];
-        let input_area = chunks[2];
-        let bottom_statusbar_area = chunks[3];
+        let pasted_area = chunks[2];
+        let input_area = chunks[3];
+        let bottom_statusbar_area = chunks[4];
 
         // Chat
         let visible: Vec<Line> = self
@@ -291,6 +303,20 @@ impl AppState {
         // Top Statusbar
         let statusbar = create_top_statusbar(self);
         frame.render_widget(statusbar, top_statusbar_area);
+
+        // Pastebar
+        let paste_line = self
+            .pastebar
+            .iter()
+            .map(|i| match i {
+                PastedItem::Text(text) => format!("[󰊄 {} lines] ", text.lines().count()).fg(PURPLE),
+                PastedItem::Image(image) => {
+                    let approx_bytes = (image.data_base64.len() as u64) * 3 / 4;
+                    format!("[  {}, {:.1} KB] ", image.mime, approx_bytes as f64 / 1024.0).fg(PURPLE)
+                }
+            })
+            .collect::<Line<'static>>();
+        frame.render_widget(paste_line, pasted_area);
 
         // Input Area
         if self.permission_request.is_none() {
@@ -348,8 +374,12 @@ impl AppState {
         lines.clamp(1, cap)
     }
 
+    fn pastebar_height(&self) -> usize {
+        if self.pastebar.is_empty() { 0 } else { 1 }
+    }
+
     async fn submit(&mut self) -> Result<()> {
-        if self.input.is_empty() {
+        if self.input.is_empty() && self.pastebar.is_empty() {
             self.tui_history.reset_navigation();
             return Ok(());
         }
@@ -369,10 +399,24 @@ impl AppState {
         self.input.clear();
         self.input.set_style(Style::default());
 
+        let mut message = Message::new_user_message(content);
+        for item in self.pastebar.drain(..).collect::<Vec<_>>() {
+            match item {
+                PastedItem::Text(text) => {
+                    let content = message.content.get_or_insert(String::new());
+                    content.push_str("\n");
+                    content.push_str(&text);
+                }
+                PastedItem::Image(image) => {
+                    message.images.push(image);
+                }
+            }
+        }
+
         // If a turn is running, queue the prompt so the agent loop injects
         // it into the running turn instead of starting a new one
         if self.agent_turn_start_time.is_some() {
-            self.agent_handle.queue_prompt(content);
+            self.agent_handle.queue_message(message);
             self.auto_scroll = true;
             let count = self.agent_handle.queued_prompt_count();
             self.send_harness_message(&format!(
@@ -381,11 +425,11 @@ impl AppState {
             return Ok(());
         }
 
-        self.start_turn(content)
+        self.start_turn(message)
     }
 
     /// Start a new turn with the given prompt content.
-    fn start_turn(&mut self, content: String) -> Result<()> {
+    fn start_turn(&mut self, message: Message) -> Result<()> {
         // Cancel the current turn and detach from it
         self.cancel_turn()?;
         let (agent_handle, agent_event_rx) = AgentHandle::new();
@@ -393,7 +437,6 @@ impl AppState {
         self.agent_event_rx = agent_event_rx;
 
         // Add the message to history and also render it
-        let message = Message::new_user_message(content);
         self.rendered_messages.push(self.render_message(&message));
         self.session.history.add_message(message);
         self.session.save()?;
@@ -570,18 +613,29 @@ impl AppState {
         };
 
         // For short messages
-        if msg.reasoning.is_none()
-            && let Some(content) = &msg.content
-            && content.len() < self.chat_width().saturating_sub(username.content.len() + 3)
-        {
-            return vec![Line::from(vec![
-                username.into(),
-                " ⯈ ".into(),
-                content.clone().into(),
-            ])];
-        }
+        // if msg.reasoning.is_none()
+        //     && let Some(content) = &msg.content
+        //     && content.len() < self.chat_width().saturating_sub(username.content.len() + 3)
+        // {
+        //     return vec![Line::from(vec![
+        //         username.into(),
+        //         " ⯈ ".into(),
+        //         content.clone().into(),
+        //     ])];
+        // }
 
         header_lines.push(vec![username, " ▼".into()].into());
+        for image in &msg.images {
+            let approx_bytes = (image.data_base64.len() as u64) * 3 / 4;
+            header_lines.push(
+                Line::from(format!(
+                    "󰋩 [image: {}, {:.1} KB]",
+                    image.mime,
+                    approx_bytes as f64 / 1024.0
+                ))
+                .fg(BLUE),
+            )
+        }
 
         if let Some(reasoning) = msg.reasoning.clone()
             && !reasoning.is_empty()
@@ -689,8 +743,8 @@ impl AppState {
     }
 
     fn viewport_height(&self) -> usize {
-        // statusbar top (1) + input + statusbar bottom (1)
-        (self.term_size.1 as usize).saturating_sub(self.input_height() + 2)
+        // statusbar top (1) + pastebar + input + statusbar bottom (1)
+        (self.term_size.1 as usize).saturating_sub(self.input_height() + self.pastebar_height() + 2)
     }
 
     fn max_scroll(&self) -> usize {
@@ -751,6 +805,7 @@ impl AppState {
         // Reset status, spinner and input
         self.status = Status::Empty;
         self.spinner_idx = 0;
+        self.pastebar.clear();
         self.input.clear();
         self.input.set_style(Style::default());
         self.input.set_placeholder_text(PLACEHOLDER);
@@ -768,6 +823,37 @@ impl AppState {
         self.redraw = true;
         self.status.clear();
         self.session.save()
+    }
+
+    fn handle_clipboard_paste(&mut self) -> Result<()> {
+        let mut clipboard = Clipboard::new()?;
+        if let Ok(image) = clipboard.get_image() {
+            let img = ImageBuffer::<Rgba<u8>, _>::from_raw(
+                image.width as u32,
+                image.height as u32,
+                image.bytes,
+            )
+            .context("Failed to create imagebuffer")?;
+
+            let mut out = Cursor::new(Vec::new());
+            img.write_to(&mut out, ImageFormat::Png)?;
+            let bytes = out.into_inner();
+            self.pastebar
+                .push(PastedItem::Image(MessageImage::from_bytes(
+                    "image/png",
+                    &bytes,
+                )));
+        }
+
+        if let Ok(text) = clipboard.get_text() {
+            if text.len() < 1000 {
+                self.input.insert_str(text);
+            } else {
+                self.pastebar.push(PastedItem::Text(text));
+            }
+        }
+
+        Ok(())
     }
 
     fn respond_permission(&mut self, approved: bool) {
@@ -947,14 +1033,6 @@ impl AppState {
                     self.status.clear();
                     self.session.history = history;
                     self.session.save()?;
-
-                    // A prompt may have been queued in the window between the
-                    // agent ending the turn and this event being processed.
-                    // Don't drop it, start a new turn with it.
-                    let leftover = self.agent_handle.drain_queued_prompts();
-                    if !leftover.is_empty() {
-                        self.start_turn(leftover.join("\n\n"))?;
-                    }
                 }
             }
         }
@@ -1035,6 +1113,9 @@ impl AppState {
                         }
                         (KeyModifiers::ALT, KeyCode::Up) => self.history_prev(),
                         (KeyModifiers::ALT, KeyCode::Down) => self.history_next(),
+                        (KeyModifiers::CONTROL, KeyCode::Char('v')) => {
+                            self.handle_clipboard_paste()?;
+                        }
                         _ => {
                             self.input.input(key_event);
                             self.update_input_style();
@@ -1057,8 +1138,8 @@ impl AppState {
                     _ => {}
                 },
 
-                Event::Paste(text) => {
-                    self.input.insert_str(&text);
+                Event::Paste(_) => {
+                    self.handle_clipboard_paste()?;
                 }
                 Event::Resize(width, height) => {
                     self.term_size = (width, height);

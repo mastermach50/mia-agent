@@ -4504,6 +4504,7 @@ dependencies = [
  "qoi",
  "ravif",
  "rayon",
+ "rgb",
  "tiff",
  "zune-core",
  "zune-jpeg",
@@ -5359,7 +5360,7 @@ dependencies = [
 
 [[package]]
 name = "mia-agent"
-version = "0.3.0-rc2"
+version = "0.3.0-rc3"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
@@ -5377,6 +5378,7 @@ dependencies = [
  "futures-util",
  "gpui-kit",
  "humantime",
+ "image",
  "indoc",
  "inquire",
  "itertools 0.14.0",

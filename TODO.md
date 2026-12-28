@@ -9,6 +9,7 @@
 # Short Term
 ## Tools
 - Stateful shell
+- Window screenshot tool
 
 ## Other
 - Usage in partial messages

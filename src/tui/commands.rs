@@ -11,7 +11,7 @@ use crate::{
     tui::AppState,
 };
 
-const COMMANDS: [(&str, &str); 10] = [
+const COMMANDS: [(&str, &str); 11] = [
     ("new", "Start a new session"),
     ("delete", "Delete the current session"),
     ("reasoning", "Toggle reasoning display"),
@@ -20,6 +20,7 @@ const COMMANDS: [(&str, &str); 10] = [
     ("model", "Change the model being used"),
     ("redraw", "Redraw the TUI"),
     ("clear", "Clear the tui history"),
+    ("unpaste", "Remove all pasted items"),
     ("yolo", "Toggle yolo mode"),
     ("help", "Show this help message"),
 ];
@@ -111,6 +112,9 @@ pub async fn execute_command(state: &mut AppState, command: &str) -> Result<()> 
         "clear" => {
             state.tui_history.clear()?;
             state.send_harness_message("Cleared TUI History")?;
+        }
+        "unpaste" => {
+            state.pastebar.clear();
         }
         "yolo" => {
             state.yolo = !state.yolo;
