@@ -369,7 +369,7 @@ impl ModelPickerState {
                 let name = if p.available.is_ok() {
                     Span::from(p.name.as_str())
                 } else {
-                    p.name.as_str().italic().gray()
+                    p.name.as_str().italic().dark_gray()
                 };
                 ListItem::new(Line::from(vec![marker.green(), name]))
             })

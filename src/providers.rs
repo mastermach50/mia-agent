@@ -28,6 +28,7 @@ mod groq;
 mod llamacpp;
 mod mistral;
 mod nvidia_nim;
+mod ollama;
 mod openai_compat;
 mod openrouter;
 
@@ -362,6 +363,9 @@ impl History {
                 m.time = None;
                 m.model = None;
                 m.cost = None;
+                if m.content.is_none() {
+                    m.content = Some("".to_string());
+                };
             })
             .into_iter()
             .map(|mut message| {
@@ -436,6 +440,7 @@ pub enum Status {
     #[strum(to_string = "")]
     Empty,
     Waiting,
+    Processing,
     #[strum(to_string = "Waiting out Rate Limit ({0}s {1}/{2})")]
     WaitingOutRateLimit(u64, u32, u32), // (time_to_wait_secs, no_of_tries, max_tries)
     Thinking,
@@ -509,14 +514,15 @@ impl ProviderRegistry {
     pub fn init() {
         let mut registry = HashMap::new();
 
-        Self::register(&mut registry, llamacpp::LlamaCpp);
-        Self::register(&mut registry, openrouter::OpenRouter);
         Self::register(&mut registry, bootleg_claude::BootlegClaude);
-        Self::register(&mut registry, mistral::Mistral);
-        Self::register(&mut registry, google_ai_studio::Gemini);
-        Self::register(&mut registry, nvidia_nim::NvidiaNim);
         Self::register(&mut registry, cloudflare::Cloudflare);
+        Self::register(&mut registry, google_ai_studio::GoogleAIStudio);
         Self::register(&mut registry, groq::Groq);
+        Self::register(&mut registry, llamacpp::LlamaCpp);
+        Self::register(&mut registry, mistral::Mistral);
+        Self::register(&mut registry, nvidia_nim::NvidiaNim);
+        Self::register(&mut registry, ollama::Ollama);
+        Self::register(&mut registry, openrouter::OpenRouter);
 
         assert!(
             REGISTRY.set(registry).is_ok(),
