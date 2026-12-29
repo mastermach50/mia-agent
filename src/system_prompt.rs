@@ -8,7 +8,7 @@ use crate::config::AppConfig;
 // TODO setup caching of system prompt
 /// Get the updated system prompt
 /// Soul + Context + Memory + Special Instructions
-pub fn get_system_prompt() -> Result<String> {
+pub fn get_system_prompt(only_soul: bool) -> Result<String> {
     let mut system_prompt = String::new();
 
     // Soul
@@ -25,6 +25,10 @@ pub fn get_system_prompt() -> Result<String> {
         fs::read_to_string(&AppConfig::tree().soul_file).context("Failed to read soul file")?;
     system_prompt.push_str(&soul);
     system_prompt.push('\n');
+
+    if only_soul {
+        return Ok(system_prompt);
+    }
 
     // Context
     let executable = std::env::current_exe()
@@ -133,8 +137,8 @@ pub fn get_system_prompt() -> Result<String> {
     Ok(system_prompt)
 }
 
-pub fn tui_system_prompt(help_msg: Option<&str>) -> Result<String> {
-    let mut system_prompt = get_system_prompt()?;
+pub fn tui_system_prompt(help_msg: Option<&str>, only_soul: bool) -> Result<String> {
+    let mut system_prompt = get_system_prompt(only_soul)?;
     system_prompt.push_str(&indoc::formatdoc! {"
         # Terminal Interface Session
         Active TUI User: {}
@@ -147,7 +151,6 @@ pub fn tui_system_prompt(help_msg: Option<&str>) -> Result<String> {
     }
     Ok(system_prompt)
 }
-
 
 /// Check if the current folder contains an AGENTS.md file
 pub fn has_agents_file() -> bool {

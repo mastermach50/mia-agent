@@ -57,6 +57,15 @@ pub enum SubCommands {
         /// Start with no tools
         #[arg(long)]
         no_tools: bool,
+
+        /// Start with no system prompt, the contents of the soul file will be
+        /// the only thing present in the system prompt
+        #[arg(long)]
+        no_system_prompt: bool,
+
+        /// Start with a custom soul file
+        #[arg(long)]
+        soul: Option<String>,
     },
     // /// Run the gpui based GUI
     // Gui {

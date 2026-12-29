@@ -1,8 +1,11 @@
 #![feature(file_buffered)]
 
-use std::fs::{self, File};
+use std::{
+    fs::{self, File},
+    path::PathBuf,
+};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Parser;
 use crossterm::style::{Stylize, available_color_count};
 use env_logger::Env;
@@ -186,15 +189,33 @@ async fn main() -> Result<()> {
                 );
             }
         }
-        cli::SubCommands::Tui { new, resume, no_tools} => {
+        cli::SubCommands::Tui {
+            new,
+            resume,
+            no_tools,
+            no_system_prompt,
+            soul,
+        } => {
             AppConfig::validate_config().await?;
+
+            if let Some(path) = soul {
+                let path = PathBuf::from(path);
+                if !path.exists() {
+                    bail!("The given soul path doesn't exist: {}", path.display())
+                } else if !path.is_file() {
+                    bail!("The given soul path is not a file: {}", path.display())
+                }
+
+                AppConfig::edit_tree(|c| c.soul_file = path, false)?;
+            }
+
             info!("Starting TUI...");
             if new {
-                tui::run(tui::StartType::New, no_tools).await?;
+                tui::run(tui::StartType::New, no_tools, no_system_prompt).await?;
             } else if let Some(id) = resume {
-                tui::run(tui::StartType::Resume(id), no_tools).await?;
+                tui::run(tui::StartType::Resume(id), no_tools, no_system_prompt).await?;
             } else {
-                tui::run(tui::StartType::Last, no_tools).await?;
+                tui::run(tui::StartType::Last, no_tools, no_system_prompt).await?;
             }
         } // cli::SubCommands::Gui { new } => {
           //     info!("Starting GUI...");

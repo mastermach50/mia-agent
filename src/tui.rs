@@ -67,9 +67,10 @@ pub enum StartType {
     Resume(String),
 }
 
-pub async fn run(start_type: StartType, no_tools: bool) -> Result<()> {
+pub async fn run(start_type: StartType, no_tools: bool, no_system_prompt: bool) -> Result<()> {
     let mut state = AppState::new()?;
     state.no_tools = no_tools;
+    state.no_system_prompt = no_system_prompt;
 
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture)
@@ -169,6 +170,7 @@ struct AppState {
     redraw: bool,
 
     no_tools: bool,
+    no_system_prompt: bool,
 
     /// (width, height)
     term_size: (u16, u16),
@@ -223,6 +225,7 @@ impl AppState {
             exit: false,
             redraw: false,
             no_tools: false,
+            no_system_prompt: false,
             term_size,
             plan_mode: false,
             session: Session::default(),
@@ -800,7 +803,7 @@ impl AppState {
         self.session = Session::new("user", "tui", "tui");
         self.session
             .history
-            .set_system_prompt(tui_system_prompt(None)?);
+            .set_system_prompt(tui_system_prompt(None, self.no_system_prompt)?);
 
         // Reset transcript and in-progress render state
         self.rendered_messages.clear();

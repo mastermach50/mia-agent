@@ -16,6 +16,12 @@ static APP_CONFIG_CACHE: LazyLock<RwLock<AppConfig>> = LazyLock::new(|| {
     RwLock::new(config)
 });
 
+static CONFIG_TREE_CACHE: LazyLock<RwLock<ConfigTree>> = LazyLock::new(|| {
+    let tree = ConfigTree::default_paths();
+    let _ = tree.ensure_exists();
+    RwLock::new(tree)
+});
+
 #[derive(Default, Serialize, Deserialize, Clone, Debug)]
 pub struct AppConfig {
     pub model: ModelConfig,
@@ -111,12 +117,8 @@ pub struct ConfigTree {
     pub favourite_models_file: PathBuf,
 }
 
-impl AppConfig {
-    /// Returns the paths to all the files and folders that are required for the
-    /// agent to function.
-    ///
-    /// If the required file or folder does not already exist then creates it.
-    pub fn tree() -> ConfigTree {
+impl ConfigTree {
+    fn default_paths() -> Self {
         let home_dir = std::env::home_dir().unwrap();
         let mia_dir = home_dir.join(".mia");
         let env_file = mia_dir.join(".env");
@@ -131,7 +133,7 @@ impl AppConfig {
         let tui_history_file = mia_dir.join(".mia_tui_history");
         let favourite_models_file = mia_dir.join("favourite_models");
 
-        let tree = ConfigTree {
+        Self {
             home_dir,
             mia_dir,
             env_file,
@@ -145,21 +147,61 @@ impl AppConfig {
             bootleg_profile_dir,
             tui_history_file,
             favourite_models_file,
-        };
+        }
+    }
 
-        for (k, v) in tree.iter() {
+    fn ensure_exists(&self) -> Result<()> {
+        for (k, v) in self.iter() {
             if let Some(path) = v.downcast_ref::<PathBuf>()
                 && !path.exists()
             {
+                warn!("{} is being created", path.display());
                 if k.ends_with("dir") {
-                    fs::create_dir(path).unwrap();
+                    fs::create_dir_all(path)
+                        .with_context(|| format!("Failed to create dir: {}", path.display()))?;
                 } else if k.ends_with("file") {
-                    fs::File::create(path).unwrap();
+                    if let Some(parent) = path.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::OpenOptions::new()
+                        .create(true)
+                        .write(true)
+                        .open(path)
+                        .with_context(|| format!("Failed to create file: {}", path.display()))?;
                 }
             }
         }
+        Ok(())
+    }
+}
 
-        tree
+impl AppConfig {
+    /// Returns the paths to all the files and folders that are required for the
+    /// agent to function.
+    pub fn tree() -> ConfigTree {
+        CONFIG_TREE_CACHE.read().unwrap().clone()
+    }
+
+    /// Mutates the cached `ConfigTree` at runtime, creates any missing paths,
+    /// and optionally reloads `.env` and `AppConfig` from the new locations.
+    pub fn edit_tree<F>(edit: F, reload_config: bool) -> Result<ConfigTree>
+    where
+        F: FnOnce(&mut ConfigTree),
+    {
+        let updated = {
+            let mut tree = CONFIG_TREE_CACHE.write().unwrap();
+            edit(&mut tree);
+            tree.ensure_exists()?;
+            tree.clone()
+        };
+
+        if reload_config {
+            // Re-read env_file if it exists (dotenvy won't overwrite existing env vars)
+            let _ = dotenvy::from_path(&updated.env_file);
+            *APP_CONFIG_CACHE.write().unwrap() = Self::load()?;
+        }
+
+        Ok(updated)
     }
 
     /// Loads environment variables from `~/.mia/.env` into the process

@@ -77,7 +77,7 @@ pub async fn execute_command(state: &mut AppState, command: &str) -> Result<()> 
         }
         "copylast" => {
             let mut copied = false;
-            for message in state.session.history.messages.iter().rev() {
+            for message in &state.session.history.messages {
                 if message.role == Role::Assistant
                     && let Some(content) = message.content.clone()
                 {
