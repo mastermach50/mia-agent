@@ -275,7 +275,7 @@ pub async fn run_agent(
                 || iterations == AppConfig::config().agent.max_iterations)
         {
             harness_message!(
-                "🔁 Iteration {}/{}",
+                "  Iteration {}/{}",
                 iterations,
                 AppConfig::config().agent.max_iterations
             );

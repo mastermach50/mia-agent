@@ -16,7 +16,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState},
 };
-use rust_decimal::Decimal;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use toml_edit::value;
 
