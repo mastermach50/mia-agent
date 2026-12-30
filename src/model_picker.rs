@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::{event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers}};
 use ratatui::{
     DefaultTerminal, Frame, Terminal,
     backend::CrosstermBackend,
@@ -16,6 +16,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState},
 };
+use rust_decimal::Decimal;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use toml_edit::value;
 
@@ -708,18 +709,25 @@ fn get_model_list_item(model: &Model, width: u16, current: bool, favourite: bool
 
     let vision = if model.vision_capable { "󰈈 " } else { "  " }.cyan();
     let context = (format_compact(model.context) + " ").magenta();
+
     let pricing = if let Some(pricing) = &model.pricing {
-        let style = |price: f64| match price {
-            1.0.. => Style::default().red(),
-            0.5..1.0 => Style::default().yellow(),
-            _ => Style::default(),
-        };
-        let input = format!("↑{:.3}", pricing.input_mtok().round_dp(3))
-            .set_style(style(pricing.input_mtok().as_f64()));
-        let output = format!("↓{:.3}", pricing.output_mtok().round_dp(3))
-            .set_style(style(pricing.output_mtok().as_f64()));
-        let pad = 14usize.saturating_sub(input.width() + output.width());
-        Line::from(vec![" ".repeat(pad).into(), input, "/".into(), output])
+        if pricing.input.is_zero() && pricing.output.is_zero() {
+            Line::from(vec![" ".repeat(14 - 3).into(), "free".green()])
+        } else {
+            let style_by_value = |price: f64| match price {
+                1.0.. => Style::default().red(),
+                0.5..1.0 => Style::default().yellow(),
+                _ => Style::default(),
+            };
+            let in_mtok = pricing.input_mtok().round_dp(3);
+            let out_mtok = pricing.output_mtok().round_dp(3);
+            let input = format!("↑{:.3}", in_mtok).set_style(style_by_value(in_mtok.as_f64()));
+            let output = format!("↓{:.3}", out_mtok).set_style(style_by_value(out_mtok.as_f64()));
+
+            let pad = 14usize.saturating_sub(input.width() + output.width());
+
+            Line::from(vec![" ".repeat(pad).into(), input, "/".into(), output])
+        }
     } else {
         Line::default()
     };

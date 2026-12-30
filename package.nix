@@ -3,6 +3,7 @@
 # builds outside the dev shell.
 {
   bash,
+  bubblewrap,
   craneLib,
   fd,
   lib,
@@ -27,6 +28,7 @@
 }:
 let
   runtimeDeps = [
+    bubblewrap
     tree
     python3
     bash
